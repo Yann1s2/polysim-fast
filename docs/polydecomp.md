@@ -1,4 +1,6 @@
-# PolyDecomp for single-car replays
+# First PolyDecomp experiment
+
+These results describe [the earlier adapter at `851fd33`](https://github.com/Yann1s2/polysim-fast/tree/851fd33467819e734b1c6d4270e03a8f18f7a12b). Use that revision to reproduce the historical table. See [current build instructions and timings](single-car.md) for the optimized wheel and collision code.
 
 Use this optional C++ backend for one car at a time. Keep native Rust for snapshots, branching and parallel input search. The C++ wrapper locks calls across all instances in one process because Bullet 2.82 shares mutable counters and a fixed body. The engine and its build products stay local.
 
@@ -40,7 +42,7 @@ A local build with the four prebuilt archives in `target/polydecomp-pgo/lib` can
 POLYSIM_DECOMP_LIB="$PWD/target/polydecomp-pgo/lib" cargo run --locked --profile measure --example drive
 ```
 
-For a fresh build use a separate, authorized PolyDecomp checkout with submodules, Python 3, Ninja, CMake 3.20+, Clang with matching `llvm-profdata` and the [normal Rust prerequisites](../README.md#drive-winter-sprint). These commands target Apple Silicon. For a native Linux build omit the macOS architecture option and the CPU timing flag. Other platforms have not been verified.
+For a fresh build use a separate, authorized PolyDecomp checkout with submodules, Python 3, Ninja, CMake 3.20+, Clang with matching `llvm-profdata` and the [normal Rust prerequisites](../README.md#first-drive). These commands target Apple Silicon. For a native Linux build omit the macOS architecture option and the CPU timing flag. Other platforms have not been verified.
 
 ```sh
 export POLYSIM_WASM="$PWD/physics.wasm"

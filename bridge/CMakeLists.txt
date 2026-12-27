@@ -56,7 +56,7 @@ if(POLYSIM_TUNED)
                     "${CMAKE_BINARY_DIR}" COMMAND_ERROR_IS_FATAL ANY)
 endif()
 
-if(POLYSIM_TUNED AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$")
+if(POLYSIM_TUNED AND (CMAKE_OSX_ARCHITECTURES STREQUAL "arm64" OR CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$"))
     add_executable(check_wheels EXCLUDE_FROM_ALL check_wheels.cpp)
     target_compile_features(check_wheels PRIVATE cxx_std_17)
     target_compile_options(check_wheels PRIVATE -ffp-contract=off -fno-fast-math

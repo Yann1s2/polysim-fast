@@ -1,5 +1,7 @@
 # Native physics and single-car performance
 
+This page documents the **default Rust engine**. See the [profiled PolyDecomp build](single-car.md) for the latest single-car comparison.
+
 ## Original PolySim vs this fork
 
 We ran [SpideyZac/polysim at `7266c44`](https://github.com/SpideyZac/polysim/tree/7266c446730196543bcd6336d671b3bdd613dbbc) and [Yann1s2/polysim-fast at `978931b`](https://github.com/Yann1s2/polysim-fast/tree/978931b9bf51399462dd1a880ee7abdf09759d8b) on an Apple M2 with macOS 27.2 and Rust 1.97.1. The original runs Wasmtime 47.0.3. The fork translates the same [physics module](#replay-checks) to native Rust at build time.
@@ -161,7 +163,7 @@ cargo test --locked --profile measure
 cargo run --locked --profile measure --all-features --example compare -- --check
 ```
 
-The original 0.6.3 worker and native Rust matched on **1,140,123 updates** (258,807,921 bytes). The regular suite covers 140,123 updates. The opt-in stress test adds four 50,000-step attempts per course using 20 reproducible input streams. Some drives share initial inputs.
+The original 0.6.3 worker and native Rust matched on the following **1,140,123 updates** (258,807,921 bytes). The regular suite covers 140,123 updates. The opt-in stress test adds four 50,000-step attempts per course using 20 reproducible input streams. Some drives share initial inputs. The [extended validation](single-car.md#verify-the-outputs) adds another 1,026,000 updates for both backends.
 
 The [integration tests](../tests/physics.rs) check each regular stream by SHA-256 and the 20 stress digests with one aggregate SHA-256. Both include the car identifier and trailing bytes. Each sample contains 227 bytes. The 1,000-tick forward prefix is checked separately and counted once.
 
