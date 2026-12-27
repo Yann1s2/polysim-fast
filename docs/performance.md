@@ -1,6 +1,6 @@
 # Native physics and single-car performance
 
-This page documents the **default Rust engine**. See the [profiled PolyDecomp build](single-car.md) for the latest single-car comparison.
+This page documents the **native Rust engine**. The [bundled Apple Silicon runtime](single-car.md) is selected automatically for single-car examples on that platform. To use the Rust engine there, unset `POLYSIM_DECOMP_LIB` and pass `--no-default-features --features native` to Cargo.
 
 ## Original PolySim vs this fork
 
@@ -84,7 +84,7 @@ git worktree add --detach ../polysim-before 8f22080
 cp -R examples/replays examples/compare_native.rs examples/high-bank.txt examples/ramp-gap.txt ../polysim-before/examples/
 export POLYSIM_WASM="$PWD/physics.wasm"
 (cd ../polysim-before && cargo build --locked --release --example compare_native)
-cargo build --locked --release --example compare_native
+cargo build --locked --release --no-default-features --features native --example compare_native
 python3 tools/compare_native.py ../polysim-before/target/release/examples/compare_native target/release/examples/compare_native --pairs 16 --mac-cpu
 ```
 

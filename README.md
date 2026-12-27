@@ -1,67 +1,53 @@
 ![PolySim — three open-wheel cars entering a banked turn](docs/polysim.webp)
 
-# PolySim Fast
+# PolySim Fast · 4.02× as fast as the original PolySim
 
-With **PolyDecomp** enabled, PolySim Fast ran single-car replays **nearly four times as fast as [the original PolySim](https://github.com/SpideyZac/polysim/tree/7266c446730196543bcd6336d671b3bdd613dbbc)**.
+On an Apple M2, the bundled engine took **about a quarter of the time** [SpideyZac’s original PolySim](https://github.com/SpideyZac/polysim/tree/7266c446730196543bcd6336d671b3bdd613dbbc) needed to simulate the same six single-car PolyTrack replays.
 
-Across six PolyTrack drives on an Apple M2, we measured a **3.95× speedup**. That’s about a quarter of the computing time for the same drive.
+Winter Sprint went from **14.41 ms** to **3.34 ms** of compute time. Both cars crossed the line at 3.623 seconds. Your leaderboard gain? **0.000 seconds.** Sorry, speedrunners.
 
-On Winter Sprint, both versions crossed the finish line at **3.623 seconds** in the game. Simulating that drive took **14.68 ms** with the original PolySim and **3.45 ms** with PolyDecomp.
-
-<p align="center">
-  <a href="#first-drive">First drive</a> ·
-  <a href="#read-a-replay">Replay telemetry</a> ·
-  <a href="#compare-two-turns-in-rust">Rust example</a> ·
-  <a href="#single-car-benchmarks">Benchmarks</a> ·
-  <a href="docs/single-car.md#verify-the-outputs">Replay checks</a>
-</p>
-
-- **[Native Rust](#first-drive)** is the default. It supports snapshots and parallel input search. The [earlier benchmark](docs/performance.md#original-polysim-vs-this-fork) measured **1.59×**.
-- **[PolyDecomp](docs/single-car.md#run-a-drive)** is the optional Rust + C++ build used for the **3.95×** result. It needs access to a separate private repository. It runs locally and does not support snapshots.
-
-<a id="trust-me-bro-benchmarks"></a>
-
-## Single-car benchmarks
-
-Both versions used one CPU thread. The PolyDecomp build finished faster in **all 192 paired runs** across six drives.
-
-| Drive | Original | With PolyDecomp | Speedup |
-| --- | ---: | ---: | ---: |
-| Winter Sprint to finish | 14.68 ms | 3.45 ms | **4.24×** |
-| Summer 1, full throttle | 3.73 ms | 0.85 ms | **4.40×** |
-| Summer 1, barrier contact | 119.34 ms | 38.62 ms | **3.09×** |
-| Summer 1, mixed controls | 206.39 ms | 47.53 ms | **4.35×** |
-| High Bank, oblique impact | 51.68 ms | 14.26 ms | **3.62×** |
-| Ramp Gap to finish | 22.36 ms | 5.34 ms | **4.19×** |
-
-Each row shows median times and the median of 32 paired ratios. The **3.95×** figure is the geometric mean of the six ratios. Desert Ridge is excluded because the original simulator diverges from the game at tick 7,834. The 5× goal is still open.
-
-[Run the benchmark](docs/single-car.md#single-car-results) · [Raw timings](docs/single-car-release.json) · [Physics checks](docs/single-car.md#verify-the-outputs)
+[First drive](#first-drive) · [Trust me, bro benchmarks](#trust-me-bro-benchmarks) · [What got faster](#what-got-faster) · [Replay telemetry](#read-a-replay) · [Rust example](#compare-two-turns-in-rust)
 
 ## First drive
-
-**In your browser**, [open a GitHub Codespace](https://codespaces.new/Yann1s2/polysim-fast). The [dev container](.devcontainer/devcontainer.json) includes Rust and builds the first example during setup. In its terminal, run `cargo run --locked --release --example drive`.
-
-**On your computer**, use [Rust 1.94 or newer](https://rustup.rs/) and Git.
 
 ```sh
 git clone https://github.com/Yann1s2/polysim-fast.git
 cd polysim-fast
-cargo run --locked --release --example drive
+./drive
 ```
 
-The tracks and collision data are in the repository. Cargo installs the Rust dependencies. The first native build automatically fetches the [396 KB physics module from Kodub](https://app-polytrack.kodub.com/0.6.3/polytrack_physics.wasm), verifies its SHA-256 and translates it to Rust. The compiled example runs offline. See [build options](docs/performance.md#save-the-translation) for caching and offline builds.
+**Apple Silicon Macs** run the included Winter Sprint demo offline. No Rust installation, C++ build or private repository access required. Expect two checkpoints, **3,623 ticks** and **216.8 km/h** at the finish.
 
-The [Winter Sprint driver](examples/drive.rs) holds the throttle through two checkpoints and reads the state after every tick. The car crosses the line at **216.8 km/h** on tick **3,623**. That’s 3.623 seconds of driving. The wall time in your terminal measures how long your machine took to simulate it.
+**Linux and Intel Macs** use the Rust engine through the same command. Install [Rust 1.94+](https://rustup.rs/) first. On **Windows**, install Rust and use `cargo run --locked --release --example drive` in place of `./drive`. Or [open a Codespace](https://codespaces.new/Yann1s2/polysim-fast) and run `./drive`.
 
-### Run the faster build
+All platforms include the tracks and collision data. You don’t need a separate PolyDecomp checkout. The first Cargo build downloads dependencies and the [396 KB physics module](https://app-polytrack.kodub.com/0.6.3/polytrack_physics.wasm) automatically, checks the module’s SHA-256 and compiles it to Rust. [Offline build options](docs/performance.md#save-the-translation)
 
-On Apple Silicon, start with the [PolyDecomp prerequisites and pinned revision](docs/single-car.md#run-a-drive). The first command trains the compiler and checks the results against recorded game outputs.
+<a id="single-car-benchmarks"></a>
 
-```sh
-sh tools/build_profiled.sh /absolute/path/to/polydecomp
-POLYSIM_DECOMP_LIB="$PWD/target/polydecomp-pgo/lib" cargo run --locked --release --example drive
-```
+## Trust me, bro benchmarks
+
+We did bring [the receipts](docs/bundled-release.json). One car, one CPU thread, 32 pairs per drive. Both versions got the same inputs and returned the same 227 bytes at every tick.
+
+| Drive | Original PolySim | PolySim Fast | Speedup |
+| --- | ---: | ---: | ---: |
+| Winter Sprint | 14.41 ms | 3.34 ms | **4.31×** |
+| Summer 1, full throttle | 3.75 ms | 0.84 ms | **4.45×** |
+| Summer 1, barrier contact | 124.20 ms | 39.88 ms | **3.17×** |
+| Summer 1, mixed controls | 211.16 ms | 47.76 ms | **4.44×** |
+| High Bank | 51.96 ms | 14.21 ms | **3.66×** |
+| Ramp Gap | 25.03 ms | 5.85 ms | **4.27×** |
+
+Each row shows median times and the median of 32 paired speedups. The headline is the geometric mean of the six speedups. Desert Ridge sits this one out because original PolySim diverges from the game at tick 7,834. The [Rust-only benchmark](docs/performance.md#original-polysim-vs-this-fork) measured **1.59×** on the same six drives.
+
+**How much does tuning PolyDecomp help?** Our build ran seven single-car drives **2.67×** as fast as stock PolyDecomp through the same Rust driver. On PolyDecomp’s own 220,000-step C++ test, including setup and output checks, it was **1.30×** as fast. [Methods and raw results](docs/single-car.md#against-stock-polydecomp)
+
+## What got faster
+
+- **Four wheels, one search.** The wheels can now search the track together. Each wheel still checks its own triangles in the original order.
+- **Fewer collision checks.** When the distance test proves a triangle is out of reach, the simulator skips the rest of that calculation. Close calls still get the full check.
+- **Less wheel math.** The tire solver computes only the parts of the wheel rotation needed for grip. There’s no camera here to admire the rims.
+
+Use `DrivePhysics` for single-car runs. It selects the bundled engine on Apple Silicon and native Rust elsewhere. For snapshots, rewinding and parallel search, use `NativePhysics` on every platform. [Inside the engine](docs/single-car.md#what-changed)
 
 ## Read a replay
 
@@ -171,4 +157,6 @@ On five tracks, both engines matched all **227 bytes** of the original 0.6.3 wor
 
 ## Credits and license
 
-PolySim is an unofficial project based on [SpideyZac’s original work](https://github.com/SpideyZac/polysim). [PolyTrack](https://www.crazygames.com/game/polytrack) is by [Kodub](https://www.kodub.com/). The Rust code is available under the [Apache License 2.0](LICENSE). The optional [PolyDecomp engine](https://github.com/SpideyZac/polydecomp) is a separate project by SpideyZac. Its source, the original game files and generated physics code stay on your machine.
+[SpideyZac](https://github.com/SpideyZac) created [PolySim](https://github.com/SpideyZac/polysim) and the PolyDecomp engine behind the Apple Silicon runtime. [Kodub](https://www.kodub.com/) created [PolyTrack](https://kodub.itch.io/polytrack). This fork is unofficial.
+
+[Apache 2.0 for PolySim](LICENSE) · [Native runtime notices](runtime/THIRD_PARTY_NOTICES.md) · [Demo notices](runtime/RUST_NOTICES.txt)
