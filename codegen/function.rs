@@ -235,6 +235,26 @@ pub(super) fn emit(m: &mut Module, out: &mut String, index: u32, body: FunctionB
         ) {
             e.spans.finish(e.out);
         }
+        // In the pinned build, operations 301..=902 form the GJK loop.
+        // Keep both translated continuations and the loop for all other
+        // shape pairs. Reason zero jumps to penetration handling (block 300).
+        match (index, id) {
+            (37, 301) => {
+                assert!(matches!(op, Loop { .. }));
+                e.out.push_str(
+                    "if let Some((reason, squared)) = self.gjk_loop(l0, l1, l4) {
+                        if reason == 0 { l5 = 0; break 'b300 0.0; }
+                        l6 = reason;
+                        l14 = squared;
+                    } else {\n",
+                );
+            }
+            (37, 903) => {
+                assert!(matches!(op, LocalGet { local_index: 0 }));
+                e.out.push_str("}\n");
+            }
+            _ => {}
+        }
         match op {
             Block { blockty } | Loop { blockty } | If { blockty } => {
                 let k = match op {

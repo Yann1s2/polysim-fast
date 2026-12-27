@@ -1,5 +1,5 @@
 // Run from the repository root with Node 22+ and trusted PolyTrack 0.6.3 files:
-// node tools/reference.mjs /path/to/0.6.3 [output-directory]
+// node tools/reference.mjs /path/to/0.6.3 [output-directory] [--stress]
 // The files stay local. No server, browser, or npm packages are needed.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
 
-const [, , directory, output = 'target/reference'] = process.argv;
+const [directory, output = 'target/reference'] = process.argv.slice(2).filter(arg => arg !== '--stress');
 assert(directory, 'Supply the path to the 0.6.3 game files');
 const sha256 = data => createHash('sha256').update(data).digest('hex');
 
@@ -74,8 +74,7 @@ function save(name, data) {
 
 // Reproducible 125 ms input holds, with a single-tick reset pulse.
 // Mirror the unsigned 32-bit arithmetic in tests/support/traces.rs.
-function seededControls() {
-    let bits = 0x05ee_da11;
+function seededControls(bits = 0x05ee_da11) {
     return i => {
         if (i % 125 === 0) bits = (Math.imul(bits, 1_664_525) + 1_013_904_223) >>> 0;
         const pedal = bits >>> 29;
@@ -90,7 +89,7 @@ function seededControls() {
     };
 }
 
-async function simulate(name, frames, code = summer) {
+async function simulate(name, frames, code = summer, seed = undefined) {
     let now = 0;
     let tick;
     const states = [];
@@ -123,7 +122,7 @@ async function simulate(name, frames, code = summer) {
         send(5, { carId, targetSimulationTimeFrames: null });
     };
     spawn();
-    const seeded = name === 'seeded' ? seededControls() : null;
+    const seeded = name === 'seeded' || seed !== undefined ? seededControls(seed) : null;
     const mixed = name === 'mixed';
     const multi = name === 'multi';
     if (multi) {
@@ -161,3 +160,15 @@ await simulate('seeded', 75_000);
 await simulate('sprint', 7_000, sprint);
 await simulate('desert', 14_000, desert);
 await simulate('race', 3_623, sprint);
+const bank = readFileSync('examples/high-bank.txt', 'utf8').trim();
+const ramp = readFileSync('examples/ramp-gap.txt', 'utf8').trim();
+await simulate('bank', 4_000, bank);
+await simulate('ramp', 6_000, ramp);
+
+// Four distinct starting seeds per course. Keep the extra 227 MB opt-in.
+if (process.argv.includes('--stress')) {
+    const courses = [summer, sprint, desert, bank, ramp];
+    for (let i = 0; i < 20; i++) {
+        await simulate('stress-' + i, 50_000, courses[i % courses.length], Math.imul(0x9e3779b9, i + 1) >>> 0);
+    }
+}

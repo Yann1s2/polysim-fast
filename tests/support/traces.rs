@@ -8,19 +8,19 @@ use std::path::PathBuf;
 /// Always verify the published digest. With the local JS worker's traces
 /// available, compare every byte and report the first divergent update.
 pub struct Trace {
-    name: &'static str,
+    name: String,
     hash: Sha256,
     reference: Option<Vec<u8>>,
     offset: usize,
 }
 
 impl Trace {
-    pub fn new(name: &'static str) -> anyhow::Result<Self> {
+    pub fn new(name: &str) -> anyhow::Result<Self> {
         let reference = std::env::var_os("POLYSIM_REFERENCE_DIR")
             .map(|p| std::fs::read(PathBuf::from(p).join(format!("{name}.bin"))))
             .transpose()?;
         Ok(Self {
-            name,
+            name: name.to_owned(),
             hash: Sha256::new(),
             reference,
             offset: 0,
@@ -65,11 +65,23 @@ pub const DESERT: &str = include_str!("../../examples/desert-ridge.txt");
 
 /// Summer 1 with varied throttle, reverse, coasting, steering and respawns.
 pub fn check_summer(w: &mut SimulationWorker) -> anyhow::Result<()> {
-    let mut trace = Trace::new("seeded")?;
-    let mut bits = 0x05ee_da11_u32;
+    assert_eq!(
+        drive_seeded(w, "seeded", 0x05ee_da11, 75_000)?,
+        "91e9708f030692d937c306f41c732cdd58889a02405f1533faa83a74287660ba"
+    );
+    Ok(())
+}
+
+pub fn drive_seeded(
+    w: &mut SimulationWorker,
+    name: &str,
+    mut bits: u32,
+    ticks: u32,
+) -> anyhow::Result<String> {
+    let mut trace = Trace::new(name)?;
     // Match seededControls() in tools/reference.mjs. Hold each input for
     // 125 ticks except reset, which is a single-tick pulse.
-    for i in 0..75_000 {
+    for i in 0..ticks {
         if i % 125 == 0 {
             bits = bits.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         }
@@ -87,11 +99,7 @@ pub fn check_summer(w: &mut SimulationWorker) -> anyhow::Result<()> {
         )?;
         trace.push(w.update_car_raw(0)?);
     }
-    assert_eq!(
-        trace.finish(),
-        "91e9708f030692d937c306f41c732cdd58889a02405f1533faa83a74287660ba"
-    );
-    Ok(())
+    Ok(trace.finish())
 }
 
 /// Winter Sprint reaches the first checkpoint, respawns, reaches the second
@@ -176,4 +184,26 @@ pub fn check_desert(w: &mut SimulationWorker) -> anyhow::Result<()> {
     assert!(ridge.position[1] > 40.0);
     assert!(ridge.wheel_contacts.iter().all(Option::is_some));
     Ok(())
+}
+
+/// Drive with constant throttle and compare every raw update. Respawn the
+/// car with the same inputs for checks of individual parsed contact events.
+pub fn check_forward(
+    w: &mut SimulationWorker,
+    name: &str,
+    ticks: usize,
+    digest: &str,
+) -> anyhow::Result<()> {
+    let forward = PlayerController {
+        up: true,
+        ..Default::default()
+    };
+    w.set_car_controls(0, forward)?;
+    let mut trace = Trace::new(name)?;
+    for _ in 0..ticks {
+        trace.push(w.update_car_raw(0)?);
+    }
+    assert_eq!(trace.finish(), digest);
+    w.reset_car(0)?;
+    w.set_car_controls(0, forward)
 }

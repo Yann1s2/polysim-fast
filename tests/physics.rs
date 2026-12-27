@@ -243,3 +243,72 @@ fn winter_sprint_start_to_finish() -> anyhow::Result<()> {
     assert_eq!(w.update_car(0)?.finish_frames, Some(3623));
     Ok(())
 }
+
+#[test]
+#[cfg_attr(not(feature = "native"), ignore = "requires the original physics.wasm")]
+fn oblique_impact_on_banked_turn() -> anyhow::Result<()> {
+    let mut w = on_track(include_str!("../examples/high-bank.txt"))?;
+    traces::check_forward(
+        &mut w,
+        "bank",
+        4_000,
+        "d6ab0cd8d0119340cf0cb35d2c582137ef39f241035217818e9f21279c43251d",
+    )?;
+    let hit = w.advance_car(0, 3255)?;
+    assert!(hit.collision_impulses.as_slice()[0] > 11_000.0);
+    let rebound = w.advance_car(0, 3617 - 3255)?;
+    let [None, None, None, Some(wheel)] = rebound.wheel_contacts else {
+        panic!("expected only the last wheel to regain contact");
+    };
+    assert!(wheel.normal[0] > 0.29 && wheel.normal[2] > 0.33);
+    Ok(())
+}
+
+#[test]
+#[cfg_attr(not(feature = "native"), ignore = "requires the original physics.wasm")]
+fn ramp_gap_and_downhill_landing() -> anyhow::Result<()> {
+    let mut w = on_track(include_str!("../examples/ramp-gap.txt"))?;
+    traces::check_forward(
+        &mut w,
+        "ramp",
+        6_000,
+        "5ec8bdfda4efb0dd58ec18a50616aa8a7fd9bc5f31278138a451a48770e1f348",
+    )?;
+    let airborne = w.advance_car(0, 4848)?;
+    assert!(airborne.wheel_contacts.iter().all(Option::is_none));
+    let landing = w.update_car(0)?;
+    let [Some(left), Some(right), None, None] = landing.wheel_contacts else {
+        panic!("expected a front-axle landing");
+    };
+    assert!(left.normal[2] < -0.25 && right.normal[2] < -0.25);
+    assert_eq!(w.advance_car(0, 5989 - 4849)?.finish_frames, Some(5989));
+    Ok(())
+}
+
+/// Four fresh attempts per course using distinct, reproducible input streams.
+/// Each stream is also checked byte-for-byte if POLYSIM_REFERENCE_DIR is set.
+#[test]
+#[ignore = "one million car updates, generate optional raw files with --stress"]
+fn collision_stress() -> anyhow::Result<()> {
+    use sha2::{Digest, Sha256};
+    let tracks = [
+        include_str!("../examples/summer1.txt"),
+        traces::SPRINT,
+        traces::DESERT,
+        include_str!("../examples/high-bank.txt"),
+        include_str!("../examples/ramp-gap.txt"),
+    ];
+    let mut hash = Sha256::new();
+    for i in 0..20 {
+        let mut worker = on_track(tracks[i % tracks.len()])?;
+        let seed = 0x9e37_79b9_u32.wrapping_mul(i as u32 + 1);
+        let digest = traces::drive_seeded(&mut worker, &format!("stress-{i}"), seed, 50_000)?;
+        hash.update(digest.as_bytes());
+    }
+    // SHA-256 of the twenty lowercase hex digests in generation order.
+    assert_eq!(
+        format!("{:x}", hash.finalize()),
+        "da000f636bec488d898b5896e8c141a3556594d429fbe1ae6581ab248590265b"
+    );
+    Ok(())
+}

@@ -127,6 +127,7 @@ fn simplex_matches_translated_function() {
             let mut actual = Core {
                 heap: vec![0xa5; 1024],
                 stack: 1024,
+                ..Default::default()
             };
             actual.write(PTR, 0, count.to_le_bytes());
             for (offset, point) in [

@@ -59,7 +59,109 @@ fn furthest(vertices: &[[u8; 16]], direction: Point) -> Option<Point> {
     vertices.get(index as usize).map(|vertex| xyz(vertex))
 }
 
+/// The pinned game registers one immutable car hull for the entire worker.
+/// Its triangle list contains repeated corners. Keep the first occurrence
+/// of each bit pattern, with coordinates packed for four-wide projections.
+/// The original list stays in the heap for indices and all other operations.
+#[derive(Clone)]
+pub(super) struct CarHull {
+    pub(super) shape: i32,
+    x: [f32; 12],
+    y: [f32; 12],
+    z: [f32; 12],
+}
+
+impl CarHull {
+    fn pack(shape: i32, points: &[[u8; 16]]) -> Option<Self> {
+        if points.len() != 48 {
+            return None;
+        }
+        let mut unique = [[0_u32; 3]; 12];
+        let mut count = 0;
+        for point in points {
+            let bits = xyz(point).map(f32::to_bits);
+            if !unique[..count].contains(&bits) {
+                *unique.get_mut(count)? = bits;
+                count += 1;
+            }
+        }
+        if count != unique.len() {
+            return None;
+        }
+        Some(Self {
+            shape,
+            x: unique.map(|p| f32::from_bits(p[0])),
+            y: unique.map(|p| f32::from_bits(p[1])),
+            z: unique.map(|p| f32::from_bits(p[2])),
+        })
+    }
+
+    #[inline(always)]
+    fn project(&self, [dx, dy, dz]: Point) -> Option<Point> {
+        let scores: [f32; 12] =
+            std::array::from_fn(|i| self.z[i] * dz + (self.x[i] * dx + dy * self.y[i]));
+        // f32::max ignores NaNs. Match the original strict > -FLT_MAX
+        // sentinel and pick the earliest equal projection, even for +/-0.
+        let mut best = [f32::MIN; 4];
+        for group in scores.as_chunks::<4>().0 {
+            for i in 0..4 {
+                best[i] = best[i].max(group[i]);
+            }
+        }
+        let best = best[0].max(best[1]).max(best[2].max(best[3]));
+        if best == f32::MIN {
+            return None;
+        }
+        let mut w = 0;
+        for i in (0..12).rev() {
+            if scores[i] == best {
+                w = i;
+            }
+        }
+        Some([self.x[w], self.y[w], self.z[w]])
+    }
+}
+
 impl super::Core {
+    pub(super) fn prepare_car_hull(&self) -> Option<CarHull> {
+        // Slot populated by init_car_collision_shape (function 291).
+        let shape = i32::from_le_bytes(self.read(19_540, 0));
+        if shape == 0 || i32::from_le_bytes(self.read(shape, 4)) != 4 {
+            return None;
+        }
+        let count = u32::from_le_bytes(self.read(shape, 96)) as usize;
+        let base = u32::from_le_bytes(self.read(shape, 104)) as usize;
+        CarHull::pack(
+            shape,
+            self.heap.get(base..)?.as_chunks::<16>().0.get(..count)?,
+        )
+    }
+
+    #[inline(always)]
+    pub(super) fn hull_point(&self, shape: i32, [dx, dy, dz]: Point) -> Option<Point> {
+        let hull = self.car_hull.as_ref()?;
+        if hull.shape != shape {
+            return None;
+        }
+        let [sx, sy, sz] = xyz(&self.read::<12>(shape, 12));
+        let [x, y, z] = hull.project([dx * sx, dy * sy, dz * sz])?;
+        Some([sx * x, sy * y, sz * z])
+    }
+}
+
+impl super::Core {
+    #[inline(always)]
+    pub(super) fn triangle_point(&self, shape: i32, [dx, dy, dz]: Point) -> Point {
+        let dot = |[x, y, z]: Point| dz * z + (dx * x + dy * y);
+        let data = self.read::<44>(shape, 56);
+        let a = xyz(&data);
+        let b = xyz(&data[16..]);
+        let c = xyz(&data[32..]);
+        let (da, db) = (dot(a), dot(b));
+        let (ab, score) = if da < db { (b, db) } else { (a, da) };
+        if dot(c) > score { c } else { ab }
+    }
+
     pub(super) fn support(&mut self, out: i32, shape: i32, dir: i32) {
         let kind = i32::from_le_bytes(self.read(shape, 4));
         let [x, y, z] = match kind {
@@ -72,15 +174,12 @@ impl super::Core {
                     if dz >= 0.0 { z } else { -z },
                 ]
             }
-            1 => {
-                let [dx, dy, dz] = xyz(&self.read::<12>(dir, 0));
-                let dot = |[x, y, z]: Point| dz * z + (dx * x + dy * y);
-                let a = xyz(&self.read::<12>(shape, 56));
-                let b = xyz(&self.read::<12>(shape, 72));
-                let c = xyz(&self.read::<12>(shape, 88));
-                let (da, db) = (dot(a), dot(b));
-                let (ab, score) = if da < db { (b, db) } else { (a, da) };
-                if dot(c) > score { c } else { ab }
+            1 => self.triangle_point(shape, xyz(&self.read::<12>(dir, 0))),
+            4 if self.car_hull.as_ref().is_some_and(|h| h.shape == shape) => {
+                let Some(p) = self.hull_point(shape, xyz(&self.read::<12>(dir, 0))) else {
+                    return self.f80(out, shape, dir);
+                };
+                p
             }
             4 | 5 => {
                 let count = i32::from_le_bytes(self.read(shape, 96));
@@ -123,6 +222,7 @@ fn support_matches_translated_function() {
     let mut world = super::Core {
         stack: 4096,
         heap: vec![0; 4096],
+        ..Default::default()
     };
     let vector = |world: &mut super::Core, address, values: Point| {
         for (i, value) in values.into_iter().enumerate() {
@@ -175,4 +275,46 @@ fn support_matches_translated_function() {
             }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn packed_hull_keeps_first_ties_and_exact_vertex_bits() {
+    let mut points = [[0_u8; 16]; 48];
+    for (i, p) in points.iter_mut().enumerate() {
+        let v = i % 12;
+        let data = [
+            if v == 0 { -0_f32 } else { 0.0 },
+            (v % 3) as f32,
+            (v / 3) as f32,
+            i as f32,
+        ]
+        .map(f32::to_le_bytes);
+        p.copy_from_slice(data.as_flattened());
+    }
+    let h = CarHull::pack(1, &points).unwrap();
+    let mut state = 0x8230_7b95_u32;
+    for dir in [
+        [0.; 3],
+        [1., 0., 0.],
+        [0., 1., 0.],
+        [f32::NAN, 1., 0.],
+        [0., 0., f32::INFINITY],
+    ]
+    .into_iter()
+    .chain((0..1024).map(|_| {
+        std::array::from_fn(|_| {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            f32::from_bits(state)
+        })
+    })) {
+        assert_eq!(
+            h.project(dir).map(|p| p.map(f32::to_bits)),
+            furthest(&points, dir).map(|p| p.map(f32::to_bits)),
+            "direction {dir:?}"
+        );
+    }
+    // A new distinct bit pattern beyond twelve corners must use generic support.
+    points[12][3] = 0;
+    assert!(CarHull::pack(1, &points).is_none());
 }

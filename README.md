@@ -4,7 +4,7 @@ Run a [PolyTrack](https://kodub.itch.io/polytrack) replay one millisecond at a t
 
 [Single drive](examples/drive.rs) · [Input search](examples/search.rs) · [Benchmarks](docs/performance.md) · [Replay checks](docs/performance.md#replay-checks) · [License](LICENSE)
 
-In [single-car tests](docs/performance.md#benchmark-a-single-car) on an Apple M2, native Rust ran **1.13×** as fast as Wasmtime from start to finish on Winter Sprint and **1.26×** as fast during prolonged barrier contact on Summer 1.
+On an Apple M2, the new collision code used **24% less CPU time** on Winter Sprint from start to finish and **20% less** during sustained barrier contact on Summer 1. [Single-car measurements](docs/performance.md#benchmark-a-single-car) compare against the preceding Rust build and include resetting the car.
 
 ## Drive Winter Sprint
 
@@ -42,4 +42,4 @@ Use `update_car` for every tick, `advance_car` for the final state, or `snapshot
 
 ![Summer 1 speed, throttle, steering, braking and resets over 10 seconds](docs/summer1.svg)
 
-All 227 bytes matched the original JavaScript worker across [130,123 tested updates](tests/physics.rs) on Summer 1, Winter Sprint and Desert Ridge. The original game files and the generated translation stay local.
+All 227 bytes per update matched the original 0.6.3 JavaScript worker across [1,140,123 tested updates](docs/performance.md#replay-checks) on five tracks, including jumps, barrier impacts and respawns. The original game files and the generated translation stay local.

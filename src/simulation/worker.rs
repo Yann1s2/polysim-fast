@@ -448,3 +448,92 @@ impl SimulationWorker {
             .ok_or_else(|| anyhow!("car {car_id} not found"))
     }
 }
+
+/// Include hidden solver state, BVH counters and scratch memory in the comparison.
+/// Rewind to a warm start before the second pass to exercise cache invalidation.
+#[cfg(all(test, feature = "native", feature = "wasmtime-backend"))]
+#[test]
+#[ignore = "requires the original physics.wasm"]
+fn collision_heaps_match_original() -> anyhow::Result<()> {
+    use crate::physics::{NativePhysics, PolyTrackPhysics, create_engine};
+    let engine = create_engine();
+    let (_, module) = PolyTrackPhysics::from_file(&engine, "physics.wasm")?;
+    for (name, code, ticks) in [
+        (
+            "summer",
+            include_str!("../../examples/summer1.txt"),
+            [1784, 3000, 14500],
+        ),
+        (
+            "winter",
+            include_str!("../../examples/winter-sprint.txt"),
+            [1978, 3622, 3623],
+        ),
+        (
+            "desert",
+            include_str!("../../examples/desert-ridge.txt"),
+            [1315, 10000, 14000],
+        ),
+        (
+            "bank",
+            include_str!("../../examples/high-bank.txt"),
+            [3255, 3617, 4000],
+        ),
+        (
+            "ramp",
+            include_str!("../../examples/ramp-gap.txt"),
+            [4848, 4849, 5989],
+        ),
+    ] {
+        let track = PreparedTrack::from_export_string(code.trim())?;
+        let original = PolyTrackPhysics::from_module(&engine, &module)?;
+        let mut expected = SimulationWorker::new(original, track.clone())?;
+        let mut actual = SimulationWorker::new(NativePhysics::new()?, track)?;
+        for w in [&mut expected, &mut actual] {
+            w.init()?;
+            w.create_car(0)?;
+            w.set_car_controls(
+                0,
+                PlayerController {
+                    up: true,
+                    ..Default::default()
+                },
+            )?;
+            w.advance_car(0, 100)?;
+        }
+        let save = actual.snapshot()?;
+        let mut previous = 100;
+        for tick in ticks {
+            expected.advance_car(0, tick - previous)?;
+            actual.advance_car(0, tick - previous)?;
+            let len = actual.snapshot()?.heap_bytes();
+            assert!(
+                expected.physics.wasm_slice(0, len + 1).is_err(),
+                "heap size differs"
+            );
+            let reference = expected.physics.wasm_slice(0, len)?;
+            let result = actual.physics.wasm_slice(0, len)?;
+            if reference != result {
+                let i = reference
+                    .iter()
+                    .zip(result)
+                    .position(|(a, b)| a != b)
+                    .unwrap();
+                bail!(
+                    "{name} tick {tick}, heap offset {i}, WASM {:#04x}, Rust {:#04x}",
+                    reference[i],
+                    result[i]
+                );
+            }
+            previous = tick;
+        }
+        actual.restore(&save)?;
+        actual.advance_car(0, previous - 100)?;
+        let len = actual.snapshot()?.heap_bytes();
+        assert!(
+            expected.physics.wasm_slice(0, len)? == actual.physics.wasm_slice(0, len)?,
+            "{name} after rewind"
+        );
+    }
+    Ok(())
+}

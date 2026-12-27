@@ -33,7 +33,7 @@ fn build_native() {
         let bytes = fs::read(&path).expect("cannot read pretranslated Rust source");
         assert_eq!(
             format!("{:x}", Sha256::digest(&bytes)),
-            "1c63e2547621cfe6056d738ba65350669898c06f9c656ca9d6170be688c6b0e8",
+            "30d537ed399edb30ba83ee43bc37b4d33b100b895c67fa0784da717deba78787",
             "Rust physics source has changed, regenerate from the verified 0.6.3 module"
         );
         fs::write(out, bytes).unwrap();

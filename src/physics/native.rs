@@ -1,9 +1,11 @@
 //! Native Rust implementation for the verified 0.6.2/0.6.3 physics build.
 //! The generated methods execute directly. Integer offsets are retained so
 //! that allocation order, object identities and pointer-keyed containers agree.
+mod gjk;
 mod raycast;
 mod simplex;
 mod support;
+mod triangle;
 use super::{
     AddTrackPartConfigArgs, CreateCarModelArgs, InitCarCollisionShapeArgs, UpdateCarModelArgs,
 };
@@ -17,10 +19,12 @@ pub struct NativePhysics {
 
 pub(super) struct NativeSnapshot(Core);
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Core {
     heap: Vec<u8>,
     stack: i32,
+    car_hull: Option<support::CarHull>,
+    ray_cache: Box<raycast::RayCache>,
 }
 
 // Only the generated code uses these machine-oriented naming conventions,
@@ -127,7 +131,7 @@ impl NativePhysics {
         let mut world = Self {
             core: Core {
                 heap: vec![0; Core::INITIAL],
-                stack: 0,
+                ..Default::default()
             },
             failed: false,
         };
@@ -159,6 +163,8 @@ impl NativePhysics {
     pub(super) fn restore(&mut self, saved: &NativeSnapshot) -> Result<()> {
         self.core.heap.clone_from(&saved.0.heap);
         self.core.stack = saved.0.stack;
+        *self.core.ray_cache = Default::default();
+        self.core.car_hull.clone_from(&saved.0.car_hull);
         self.failed = false;
         Ok(())
     }
@@ -193,23 +199,34 @@ impl NativePhysics {
         &mut self,
         (m, p, n): InitCarCollisionShapeArgs,
     ) -> Result<()> {
-        self.invoke(|c| c.init_car_collision_shape(m, p, n))
+        self.invoke(|c| {
+            *c.ray_cache = Default::default();
+            c.init_car_collision_shape(m, p, n);
+            c.car_hull = c.prepare_car_hull();
+        })
     }
 
     pub(super) fn add_track_part_config(&mut self, args: AddTrackPartConfigArgs) -> Result<()> {
         let (id, p, n, det, cx, cy, cz, sx, sy, sz, start, x, y, z) = args;
         self.invoke(|c| {
+            *c.ray_cache = Default::default();
             c.add_track_part_config(id, p, n, det, cx, cy, cz, sx, sy, sz, start, x, y, z)
         })
     }
 
     pub(super) fn create_car_model(&mut self, args: CreateCarModelArgs) -> Result<()> {
         let (id, mp, mn, mx, my, mz, tp, tn, x, y, z, qx, qy, qz, qw) = args;
-        self.invoke(|c| c.create_car_model(id, mp, mn, mx, my, mz, tp, tn, x, y, z, qx, qy, qz, qw))
+        self.invoke(|c| {
+            *c.ray_cache = Default::default();
+            c.create_car_model(id, mp, mn, mx, my, mz, tp, tn, x, y, z, qx, qy, qz, qw)
+        })
     }
 
     pub(super) fn delete_car_model(&mut self, id: i32) -> Result<()> {
-        self.invoke(|c| c.delete_car_model(id))
+        self.invoke(|c| {
+            *c.ray_cache = Default::default();
+            c.delete_car_model(id)
+        })
     }
 
     pub(super) fn update_car_model(&mut self, args: UpdateCarModelArgs, ticks: u32) -> Result<()> {
@@ -222,6 +239,11 @@ impl NativePhysics {
     }
 
     pub(super) fn test_determinism(&mut self) -> Result<i32> {
-        self.invoke(Core::test_determinism)
+        self.invoke(|c| {
+            *c.ray_cache = Default::default();
+            let result = c.test_determinism();
+            *c.ray_cache = Default::default();
+            result
+        })
     }
 }

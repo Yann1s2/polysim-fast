@@ -21,6 +21,10 @@ harness = false
 required-features = ["wasmtime-backend"]
 
 [[example]]
+name = "compare_native"
+required-features = ["native"]
+
+[[example]]
 name = "drive"
 required-features = ["native"]
 

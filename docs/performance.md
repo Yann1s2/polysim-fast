@@ -2,13 +2,49 @@
 
 The default `native` feature translates all 549 functions from the verified 0.6.3 module to Rust during the build. The [translator](../codegen) emits typed control flow, wrapping integer arithmetic, little-endian memory operations and typed function tables. [Nine Rust callbacks](../src/physics/native.rs) implement the headless host interface. The executable has no WASM interpreter or JIT.
 
-The original memory layout keeps pointer-based ordering and snapshots reproducible. [Grouped bounds checks](../codegen/spans.rs) cover accesses sharing a base address within straight-line code. Three collision routines have handwritten Rust paths.
+The original memory layout keeps pointer-based ordering and snapshots reproducible. [Grouped bounds checks](../codegen/spans.rs) cover accesses sharing a base address within straight-line code. The collision paths use the original floating-point operation order and tie rules.
 
-- [Convex support](../src/physics/native/support.rs) compares four vertices at a time and chooses the original first index for tied scores.
-- [Ray traversal](../src/physics/native/raycast.rs) rejects distant bounding boxes before testing each axis.
-- [Simplex reduction](../src/physics/native/simplex.rs) handles cached results, points and segments directly, with the translated solver covering larger simplices.
+- [Wheel rays](../src/physics/native/raycast.rs) store up to eight recent paths through the bounding volume hierarchy (BVH). A path can be replayed only if the new ray passes every accepted node's slab test and still misses every excluded subtree. Each leaf runs the contact test again in the original order. Ambiguous misses and paths with more than 16 leaves bypass storage. Changes to mesh topology and restores clear the cache.
+- [Triangle decoding](../src/physics/native/triangle.rs) unpacks the verified 32-bit mesh layout directly. The translated ray-triangle intersection still handles the geometry. Other layouts use the original decoder.
+- [Hull support](../src/physics/native/support.rs) projects 12 bit-distinct corners instead of the 48 repeated vertices in the car mesh. Keeping the first occurrence of each corner preserves ties, including signed zero.
+- [GJK](../src/physics/native/gjk.rs) keeps the search direction and support points in local variables for the registered car hull against a triangle. It handles the initial one-point solve during insertion. Other pairs follow the translated loop. [Simplex reduction](../src/physics/native/simplex.rs) handles points and segments directly and calls the translated solver for larger simplices.
 
 ## Benchmark a single car
+
+### Collision changes versus the preceding native Rust build
+
+Apple M2, macOS arm64, Rust 1.97.1, release profile. All seven drives produced matching output digests. Each run alternated the order of the two builds and discarded two warm-up pairs. With the machine under variable background load, the first run measured 12 pairs and the next two measured 16 each. The [raw measurements](single-car.json) include every measured pair.
+
+The time columns show median elapsed milliseconds in the final run, from first input to last decoded state. Wall-time wins cover all 44 pairs. The last two runs also recorded process CPU time including the reset. CPU speedup is the median of the 32 paired CPU-time ratios, which limits the effect of time spent waiting for other processes.
+
+| Drive | Ticks | Previous ms | New ms | Wall-time wins | CPU speedup | CPU wins |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Winter Sprint to finish | 3,623 | 28.40 | 21.88 | 39/44 | **1.32×** | 32/32 |
+| Summer 1, forward | 1,000 | 6.62 | 4.75 | 40/44 | **1.21×** | 32/32 |
+| Summer 1, barrier contact | 14,500 | 316.25 | 246.42 | 37/44 | **1.25×** | 32/32 |
+| Summer 1, mixed controls | 26,000 | 299.55 | 246.50 | 36/44 | **1.28×** | 32/32 |
+| Desert Ridge, mountains | 14,000 | 136.21 | 117.83 | 39/44 | **1.16×** | 32/32 |
+| High Bank, oblique impact | 4,000 | 161.97 | 129.89 | 34/44 | **1.23×** | 32/32 |
+| Ramp Gap to finish | 5,989 | 61.47 | 49.90 | 38/44 | **1.22×** | 32/32 |
+
+To compare with [8f22080](https://github.com/Yann1s2/polysim-fast/commit/8f22080), use the same [driver](../examples/compare_native.rs) and tracks in both checkouts. These commands use separate default Cargo target directories and a verified `physics.wasm` at the root of this checkout.
+
+```sh
+git worktree add --detach ../polysim-before 8f22080
+cp -R examples/replays examples/compare_native.rs examples/high-bank.txt examples/ramp-gap.txt ../polysim-before/examples/
+export POLYSIM_WASM="$PWD/physics.wasm"
+(cd ../polysim-before && cargo build --locked --release --example compare_native)
+cargo build --locked --release --example compare_native
+python3 tools/compare_native.py ../polysim-before/target/release/examples/compare_native target/release/examples/compare_native --pairs 16 --mac-cpu
+```
+
+Omit `--mac-cpu` on other systems. Use `--pairs 12` without that flag to reproduce the first run.
+
+The [comparison script](../tools/compare_native.py) first checks the SHA-256 of all raw output bytes per drive. It then alternates which version runs first. Both processes remain open, with only one car running at a time. A sample times one drive including setting controls and decoding each state. Each drive executes every millisecond of physics. Track preparation and initial car creation are outside both measurements. The wall timer excludes resets and communication. The macOS CPU counter includes the reset and the driver’s command handling.
+
+### Earlier Rust port versus Wasmtime
+
+The following table records the original port at [8f22080](https://github.com/Yann1s2/polysim-fast/commit/8f22080), before the collision changes above. Run the same comparison on the current checkout with the command below.
 
 ```sh
 cargo run --locked --profile measure --all-features --example compare
@@ -73,9 +109,9 @@ cargo test --locked --profile measure
 cargo run --locked --profile measure --all-features --example compare -- --check
 ```
 
-The original 0.6.3 worker and native Rust matched on 130,123 updates across the seven runs below (29,537,921 bytes). Some runs share an initial input sequence.
+The original 0.6.3 worker and native Rust matched on **1,140,123 updates** (258,807,921 bytes). The regular suite covers 140,123 updates. The opt-in stress test adds four 50,000-step attempts per course using 20 reproducible input streams. Some drives share initial inputs.
 
-The [native integration tests](../tests/physics.rs) check the SHA-256 of each full stream, including the car identifier and trailing bytes. Each sample contains 227 bytes. The 1,000-tick forward prefix is checked separately and counted once.
+The [integration tests](../tests/physics.rs) check each regular stream by SHA-256 and the 20 stress digests with one aggregate SHA-256. Both include the car identifier and trailing bytes. Each sample contains 227 bytes. The 1,000-tick forward prefix is checked separately and counted once.
 
 | Course | Input sequence | Car updates |
 | --- | --- | ---: |
@@ -86,15 +122,24 @@ The [native integration tests](../tests/physics.rs) check the SHA-256 of each fu
 | Winter Sprint | Two checkpoints, respawn and finish | 7,000 |
 | Winter Sprint | Uninterrupted start to finish | 3,623 |
 | Desert Ridge | Single checkpoint, jump and mountain contact | 14,000 |
+| High Bank | Oblique impact and single-wheel rebound | 4,000 |
+| Ramp Gap | Airborne section, front-axle landing and finish | 6,000 |
+| All five | 20 seeded runs, including throttle, steering, braking and respawns | 1,000,000 |
 
 For a direct byte comparison, supply trusted local copies of `main.bundle.js`, `simulation_worker.bundle.js`, `lib/polytrack_physics.js` and `polytrack_physics.wasm` from PolyTrack 0.6.3. The [generator](../tools/reference.mjs) verifies all four file hashes, then runs the original worker under Node 22 with a controlled clock and PolySim’s collision catalogue.
 
 ```sh
-node tools/reference.mjs /path/to/0.6.3
-POLYSIM_REFERENCE_DIR="$PWD/target/reference" cargo test --locked --profile measure --test physics
+node tools/reference.mjs /path/to/0.6.3 --stress
+POLYSIM_REFERENCE_DIR="$PWD/target/reference" cargo test --locked --release --test physics -- --include-ignored
 ```
 
-A mismatch reports the first differing update and byte offset. Agreement on these traces covers the tested inputs, tracks, build and hardware. Other inputs or architectures require separate validation.
+Omit both `--stress` and `-- --include-ignored` for the shorter suite. The longer run writes roughly 259 MB of local traces. A mismatch reports the first differing update and byte offset. Agreement on these traces covers the tested inputs, tracks, build and hardware. Other inputs or architectures require separate validation.
+
+The [heap test](../src/simulation/worker.rs) checks the complete linear memory against the original WASM at three points per course and once more after restoring and replaying from tick 100. The full heap matched at all 20 comparisons. The separate `compare --check` run matched 45,123 raw updates across four drives. These checks require `physics.wasm` in the repository root.
+
+```sh
+cargo test --locked --all-features --lib collision_heaps_match_original -- --ignored
+```
 
 ### Wasmtime compatibility
 
