@@ -4,7 +4,8 @@
 //!
 //! With the default features, use `DrivePhysics` for single-car replay speed.
 //! It selects the bundled runtime on Apple Silicon and native Rust elsewhere.
-//! Choose `NativePhysics` explicitly for snapshots and parallel search.
+//! Choose `NativePhysics` for snapshots and parallel search, or
+//! [`PhysicsBackend::for_search`] for code that also supports Wasmtime-only builds.
 //!
 //! # Native Rust
 //!
@@ -91,3 +92,36 @@ mod native;
 pub use native::NativePhysics;
 #[cfg(all(feature = "native", not(feature = "wasmtime-backend")))]
 pub use native::NativePhysics as PolyTrackPhysics;
+
+#[cfg(feature = "native")]
+impl NativePhysics {
+    /// Display name of the Rust engine, also available via `DrivePhysics` when selected.
+    pub const ENGINE_NAME: &'static str = "native Rust";
+}
+
+#[cfg(polysim_decomp)]
+impl DecompPhysics {
+    /// Display name of the C++ engine, also available via `DrivePhysics` when selected.
+    pub const ENGINE_NAME: &'static str = "optimized C++";
+}
+
+impl PhysicsBackend {
+    /// Create an engine for [snapshots](crate::simulation::SimulationWorker::snapshot)
+    /// and parallel input search, regardless of the calling project's feature names.
+    ///
+    /// This uses native Rust whenever the `native` feature is enabled, including on
+    /// Apple Silicon. A Wasmtime-only build loads the original physics module from
+    /// `POLYSIM_WASM` at runtime, falling back to the path selected at build time
+    /// (by default `physics.wasm` in the current working directory).
+    pub fn for_search() -> anyhow::Result<Self> {
+        #[cfg(feature = "native")]
+        let physics = NativePhysics::new()?;
+        #[cfg(not(feature = "native"))]
+        let physics = {
+            let path = std::env::var("POLYSIM_WASM")
+                .unwrap_or_else(|_| env!("POLYSIM_BUILD_WASM").to_owned());
+            PolyTrackPhysics::from_file(&create_engine(), &path)?.0
+        };
+        Ok(physics.into())
+    }
+}

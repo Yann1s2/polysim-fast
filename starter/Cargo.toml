@@ -1,0 +1,10 @@
+[package]
+name = "my-driver"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+
+[dependencies]
+anyhow = "1"
+polysim = { git = "https://github.com/Yann1s2/polysim-fast.git" }

@@ -6,7 +6,7 @@ use polysim::physics::DrivePhysics;
 use polysim::simulation::{PlayerController, PreparedTrack, SimulationWorker};
 
 fn main() -> Result<()> {
-    let track = PreparedTrack::from_export_string(include_str!("winter-sprint.txt").trim())?;
+    let track = PreparedTrack::from_export_string(polysim::tracks::WINTER_SPRINT)?;
     let mut sim = SimulationWorker::new(DrivePhysics::new()?, track)?;
     sim.init()?;
     sim.create_car(0)?;
@@ -18,11 +18,7 @@ fn main() -> Result<()> {
         },
     )?;
 
-    let engine = if cfg!(polysim_decomp) {
-        "optimized C++"
-    } else {
-        "native Rust"
-    };
+    let engine = DrivePhysics::ENGINE_NAME;
     let start = Instant::now();
     for tick in 1..=7_000 {
         let state = sim.update_car(0)?;

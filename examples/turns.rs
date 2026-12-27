@@ -5,8 +5,7 @@ use polysim::{
 };
 
 fn main() -> anyhow::Result<()> {
-    let code = include_str!("summer1.txt");
-    let track = PreparedTrack::from_export_string(code.trim())?;
+    let track = PreparedTrack::from_export_string(polysim::tracks::SUMMER_1)?;
     let mut sim = SimulationWorker::new(NativePhysics::new()?, track)?;
     sim.init()?;
     sim.create_car(0)?;

@@ -1,0 +1,41 @@
+name: Onboarding
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  examples:
+    name: Examples and replays on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the minimum supported Rust version on Linux
+        if: runner.os == 'Linux'
+        run: |
+          rustup toolchain install 1.94.0 --profile minimal --no-self-update
+          echo "RUSTUP_TOOLCHAIN=1.94.0" >> "$GITHUB_ENV"
+      - name: Show build environment
+        run: |
+          rustc -Vv
+          cargo --version
+          python --version
+      - name: Run the packaged demo on Apple Silicon
+        if: runner.os == 'macOS' && runner.arch == 'ARM64'
+        run: ./drive
+      - name: Check replays, including stress tests
+        run: cargo test --locked --profile measure -- --include-ignored
+      - name: Build and exercise an independent app with the README and sample programs
+        run: python tools/check_onboarding.py

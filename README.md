@@ -2,13 +2,17 @@
 
 # PolySim Fast · 4.02× as fast as the original PolySim
 
+PolySim Fast is a Rust library that runs PolyTrack physics without a browser or renderer. Give a car steering and throttle inputs, inspect every millisecond of a replay or rewind a turn to try a different racing line.
+
 On an Apple M2, the bundled engine took **about a quarter of the time** [SpideyZac’s original PolySim](https://github.com/SpideyZac/polysim/tree/7266c446730196543bcd6336d671b3bdd613dbbc) needed to simulate the same six single-car PolyTrack replays.
 
 Winter Sprint went from **14.41 ms** to **3.34 ms** of compute time. Both cars crossed the line at 3.623 seconds. Your leaderboard gain? **0.000 seconds.** Sorry, speedrunners.
 
-[First drive](#first-drive) · [Trust me, bro benchmarks](#trust-me-bro-benchmarks) · [What got faster](#what-got-faster) · [Replay telemetry](#read-a-replay) · [Rust example](#compare-two-turns-in-rust)
+[First drive](#first-drive) · [Your project](#use-polysim-in-another-project) · [Trust me, bro benchmarks](#trust-me-bro-benchmarks) · [What got faster](#what-got-faster) · [Replay telemetry](#read-a-replay) · [Rust example](#compare-two-turns-in-rust) · [API](docs/api.md) · [AI agents](AGENTS.md) · [Help](#troubleshooting)
 
 ## First drive
+
+With Git installed, run these commands in a terminal. **Windows** users can run the Cargo command below in place of `./drive`. Prefer a browser? [Open a Codespace](https://codespaces.new/Yann1s2/polysim-fast) and run `./drive`.
 
 ```sh
 git clone https://github.com/Yann1s2/polysim-fast.git
@@ -18,9 +22,68 @@ cd polysim-fast
 
 **Apple Silicon Macs** run the included Winter Sprint demo offline. No Rust installation, C++ build or private repository access required. Expect two checkpoints, **3,623 ticks** and **216.8 km/h** at the finish.
 
-**Linux and Intel Macs** use the Rust engine through the same command. Install [Rust 1.94+](https://rustup.rs/) first. On **Windows**, install Rust and use `cargo run --locked --release --example drive` in place of `./drive`. Or [open a Codespace](https://codespaces.new/Yann1s2/polysim-fast) and run `./drive`.
+**Every Cargo build** needs [Rust 1.94+](https://rustup.rs/) and [build tools](#troubleshooting), including on Apple Silicon. **Linux and Intel Macs** build the Rust engine through `./drive`. On **Windows** or to build the demo from source on any platform, run this in the cloned folder.
 
-All platforms include the tracks and collision data. You don’t need a separate PolyDecomp checkout. The first Cargo build downloads dependencies and the [396 KB physics module](https://app-polytrack.kodub.com/0.6.3/polytrack_physics.wasm) automatically, checks the module’s SHA-256 and compiles it to Rust. [Offline build options](docs/performance.md#save-the-translation)
+```sh
+cargo run --locked --release --example drive
+```
+
+All platforms include the tracks and collision data. You don’t need a separate PolyDecomp checkout. The first Cargo build can take a few minutes. It downloads dependencies and the [396 KB physics module](https://app-polytrack.kodub.com/0.6.3/polytrack_physics.wasm) automatically, checks the module’s SHA-256 and compiles it to Rust. [Offline build options](docs/performance.md#save-the-translation)
+
+### Use PolySim in another project
+
+The [starter](starter) is an independent Rust app that uses the public Git dependency. Copy its folder anywhere or run these commands from your clone with Rust 1.94+ and a C toolchain.
+
+```sh
+cd starter
+cargo run --release
+cargo test --locked --release
+```
+
+Expect `Finished at tick 3623 | 216.8 km/h` and one passing test.
+
+To try your own course, save a PolyTrack track export as plain text in `track.txt` next to the starter’s `Cargo.toml`. Run `cargo run --locked --release -- track.txt`. The driver holds the throttle and stops at the finish or after ten simulated seconds. Return to the repository root with `cd ..` for the examples below. [Add steering](starter/README.md#try-your-track) · [Choose an engine](#choose-an-engine) · [Run two cars](docs/api.md#two-cars-in-one-worker)
+
+<details>
+<summary>Start from an empty Rust project or add PolySim to your app</summary>
+
+Run `cargo new --bin my-driver` and `cd my-driver`, or open your project. Use [Rust 1.94+](https://rustup.rs/) on every platform, including Apple Silicon. Add the two entries under the existing `[dependencies]` heading in `Cargo.toml`.
+
+```toml
+[dependencies]
+anyhow = "1"
+polysim = { git = "https://github.com/Yann1s2/polysim-fast.git" }
+```
+
+In a new project, put this in `src/main.rs` and run `cargo run --release`. In an existing app, save it as `examples/first.rs` and use `cargo run --release --example first`.
+
+```rust
+use polysim::{
+    physics::NativePhysics,
+    simulation::{PlayerController, PreparedTrack, SimulationWorker},
+    tracks::WINTER_SPRINT,
+};
+
+fn main() -> anyhow::Result<()> {
+    let track = PreparedTrack::from_export_string(WINTER_SPRINT)?;
+    let mut sim = SimulationWorker::new(NativePhysics::new()?, track)?;
+    sim.init()?;
+    sim.create_car(0)?;
+    let gas = PlayerController {
+        up: true,
+        ..Default::default()
+    };
+    sim.set_car_controls(0, gas)?;
+    let state = sim.advance_car(0, 3_623)?;
+    let finish = state.finish_frames.ok_or_else(|| anyhow::anyhow!("No finish"))?;
+    println!("Finished at tick {finish} | {:.1} km/h", state.speed_kmh);
+    Ok(())
+}
+```
+
+The [five sample tracks](src/tracks.rs) ship with the library. You can also copy [drive.rs](examples/drive.rs), [turns.rs](examples/turns.rs) or [search.rs](examples/search.rs) directly into your project. Keep your app’s generated `Cargo.lock` to reuse the same revision. [Migrating from the original PolySim](docs/api.md#migrating-from-the-original-polysim)
+
+</details>
 
 <a id="single-car-benchmarks"></a>
 
@@ -47,7 +110,15 @@ Each row shows median times and the median of 32 paired speedups. The headline i
 - **Fewer collision checks.** When the distance test proves a triangle is out of reach, the simulator skips the rest of that calculation. Close calls still get the full check.
 - **Less wheel math.** The tire solver computes only the parts of the wheel rotation needed for grip. There’s no camera here to admire the rims.
 
-Use `DrivePhysics` for single-car runs. It selects the bundled engine on Apple Silicon and native Rust elsewhere. For snapshots, rewinding and parallel search, use `NativePhysics` on every platform. [Inside the engine](docs/single-car.md#what-changed)
+### Choose an engine
+
+| I want to… | Use | How it runs |
+| --- | --- | --- |
+| Replay one car as fast as possible | `DrivePhysics::new()?` | Bundled C++ on Apple Silicon (**4.02×** in the M2 benchmark), native Rust elsewhere. |
+| Train an agent, rewind or compare inputs | `NativePhysics::new()?` | Rust on every platform. Supports snapshots and independent workers. The Rust-only single-car benchmark measured **1.59×** on the M2. |
+| Load the original WASM at runtime | [Wasmtime](docs/api.md#migrating-from-the-original-polysim) | Opt in with the `wasmtime-backend` feature. |
+
+The bundled C++ runtime serializes physics calls within one process and does not support snapshots. For parallel search, start with [this example](examples/search.rs). [Inside the engine](docs/single-car.md#what-changed)
 
 ## Read a replay
 
@@ -83,8 +154,7 @@ use polysim::{
 };
 
 fn main() -> anyhow::Result<()> {
-    let code = include_str!("summer1.txt");
-    let track = PreparedTrack::from_export_string(code.trim())?;
+    let track = PreparedTrack::from_export_string(polysim::tracks::SUMMER_1)?;
     let mut sim = SimulationWorker::new(NativePhysics::new()?, track)?;
     sim.init()?;
     sim.create_car(0)?;
@@ -139,21 +209,34 @@ Each saved heap and each live worker uses about **22.3 MiB** for one car on Summ
 | Rewind every car and its inputs | `snapshot` and `restore` |
 | Compare independent runs | `evaluate` on a saved snapshot |
 
-### Use PolySim in another project
+## API at a glance
 
-Add PolySim to your `Cargo.toml`. Cargo handles the same setup when you use the library as a dependency.
+One tick is **1 ms**. Decode the track once with `PreparedTrack::from_export_string`, create the worker, call `init()` once, then `create_car(0)`. The five `PlayerController` buttons are `up`, `down`, `left`, `right` and `reset`. Each call to `set_car_controls` replaces all five buttons for that car. They stay pressed until you change them or recreate the car.
 
-```toml
-[dependencies]
-anyhow = "1"
-polysim = { git = "https://github.com/Yann1s2/polysim-fast.git" }
-```
+| What to read on `CarState` | Fields |
+| --- | --- |
+| Race and finish time | `has_started`, `frames`, `finish_frames` |
+| Speed and direction | `speed_kmh`, `position`, `quaternion`, `steering` |
+| Next target | `next_checkpoint_index`, `next_checkpoint_position`, `is_finishline_cp` |
+| Contact with the track | `wheel_contacts`, `wheel_skid_info`, `collision_impulses` |
 
-To drive your own track, replace `include_str!("summer1.txt")` in the example with your PolyTrack export string or `std::fs::read_to_string("track.txt")?`.
+[All fields and controls](docs/api.md#carstate) · [Multiple cars](docs/api.md#two-cars-in-one-worker) · [Snapshots and search](docs/api.md#snapshots-and-parallel-search) · [Agent instructions](AGENTS.md)
 
 ## Replay accuracy
 
 On five tracks, both engines matched all **227 bytes** of the original 0.6.3 worker output on **2,166,123 tested updates**. The tests include a million updates with irregular steering, braking and reset inputs held out of compiler training. [Reproduce the checks](docs/single-car.md#verify-the-outputs) or explore the [earlier collision benchmarks](docs/performance.md#benchmark-a-single-car).
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| Cargo is missing or the compiler is too old | Install [Rust](https://rustup.rs/), reopen the terminal and check `rustc --version` for 1.94 or later. With rustup, run `rustup update stable`. |
+| A compiler or linker is missing | Install Xcode Command Line Tools on macOS, the C++ build tools and Windows SDK on Windows, or a C toolchain on Linux. On Debian and Ubuntu the packages are `build-essential`, `git` and `cmake`. |
+| The first build cannot fetch the physics module | Download the [0.6.3 module](https://app-polytrack.kodub.com/0.6.3/polytrack_physics.wasm) and set `POLYSIM_WASM` to its absolute path. Cargo verifies its hash. [Offline instructions](docs/performance.md#save-the-translation) |
+| A track fails to load | Use the plain v5 or v6 track export, remove surrounding whitespace with `code.trim()` and check for a start block. Try `polysim::tracks::WINTER_SPRINT` first. |
+| The car never finishes | Many tracks require steering. Check `finish_frames` on every `update_car` and cap the number of ticks, as in the [starter](starter/src/main.rs). |
+| A snapshot fails | Use `NativePhysics::new()?`. With Wasmtime, [load the verified bytes](docs/api.md#migrating-from-the-original-polysim) before taking a snapshot. |
+| An older checkout cannot find `polysim::tracks` | Check that Cargo points to `Yann1s2/polysim-fast`. If you want to update your locked Git revision, run `cargo update -p polysim`. |
 
 ## Credits and license
 

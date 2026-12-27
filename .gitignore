@@ -33,3 +33,6 @@ simulation_assets.json
 /native/physics.rs
 
 __pycache__/
+
+# The independent starter resolves the public Git dependency on its first run.
+/starter/Cargo.lock

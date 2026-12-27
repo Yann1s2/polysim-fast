@@ -8,30 +8,25 @@
 //!
 //! The default `native` feature compiles the verified physics to Rust at build time.
 //! The `wasmtime-backend` feature lets you load the module at runtime.
-//! This example selects native physics when both are enabled.
+//! [`PhysicsBackend::for_search`](physics::PhysicsBackend::for_search) selects
+//! native Rust whenever available. The [example tracks](tracks) come with the library.
 //!
 //! ```no_run
 //! use polysim::{
-//!     physics::PolyTrackPhysics,
+//!     physics::PhysicsBackend,
 //!     simulation::{PlayerController, PreparedTrack, SimulationWorker},
 //! };
 //!
-//! #[cfg(feature = "native")]
-//! let physics = PolyTrackPhysics::native()?;
-//! #[cfg(not(feature = "native"))]
-//! let (physics, _) = PolyTrackPhysics::from_file(
-//!     &polysim::physics::create_engine(), "physics.wasm",
-//! )?;
-//!
-//! let code = std::fs::read_to_string("examples/summer1.txt")?;
-//! let track = PreparedTrack::from_export_string(code.trim())?;
-//! let mut worker = SimulationWorker::new(physics, track)?;
-//! worker.init()?;
-//! worker.create_car(0)?;
-//! worker.set_car_controls(0, PlayerController { up: true, ..Default::default() })?;
-//! let state = worker.advance_car(0, 1000)?;
-//! println!("Speed after 1000 ticks is {:.1} km/h", state.speed_kmh);
-//! # Ok::<(), anyhow::Error>(())
+//! fn main() -> anyhow::Result<()> {
+//!     let track = PreparedTrack::from_export_string(polysim::tracks::SUMMER_1)?;
+//!     let mut worker = SimulationWorker::new(PhysicsBackend::for_search()?, track)?;
+//!     worker.init()?;
+//!     worker.create_car(0)?;
+//!     worker.set_car_controls(0, PlayerController { up: true, ..Default::default() })?;
+//!     let state = worker.advance_car(0, 1_000)?;
+//!     println!("Speed after 1000 ticks is {:.1} km/h", state.speed_kmh);
+//!     Ok(())
+//! }
 //! ```
 //!
 //! Use [`update_car`](simulation::SimulationWorker::update_car) to inspect every
@@ -45,3 +40,4 @@ compile_error!("enable either native or wasmtime-backend");
 pub mod data_reader;
 pub mod physics;
 pub mod simulation;
+pub mod tracks;
