@@ -5,6 +5,14 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      macos_image:
+        description: Apple Silicon image for this run
+        type: choice
+        default: macos-15
+        options:
+          - macos-15
+          - macos-latest
 
 permissions:
   contents: read
@@ -17,7 +25,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os:
+          - ubuntu-latest
+          # Keep the packaged demo on ARM64. A manual run can use the other image.
+          - ${{ inputs.macos_image || 'macos-15' }}
+          - windows-latest
+    env:
+      PYTHON: ${{ matrix.os == 'windows-latest' && 'python' || 'python3' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,11 +45,13 @@ jobs:
         run: |
           rustc -Vv
           cargo --version
-          python --version
+          ${{ env.PYTHON }} --version
       - name: Run the packaged demo on Apple Silicon
-        if: runner.os == 'macOS' && runner.arch == 'ARM64'
-        run: ./drive
+        if: runner.os == 'macOS'
+        run: |
+          test "$(uname -m)" = arm64
+          ./drive
       - name: Check replays, including stress tests
         run: cargo test --locked --profile measure -- --include-ignored
       - name: Build and exercise an independent app with the README and sample programs
-        run: python tools/check_onboarding.py
+        run: ${{ env.PYTHON }} tools/check_onboarding.py
