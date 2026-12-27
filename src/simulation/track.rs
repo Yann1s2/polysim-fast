@@ -6,7 +6,10 @@
 //! generated identically.  Generation is driven by a deterministic table-based
 //! RNG ([`TableRng`]) so that the output is identical across platforms.
 
-use std::f64::consts::{PI, SQRT_2};
+use std::{
+    f64::consts::{FRAC_PI_2, PI, SQRT_2, TAU},
+    sync::LazyLock,
+};
 
 use anyhow::anyhow;
 use polytrack_codes::{
@@ -40,7 +43,7 @@ const MOUNTAIN_RADIUS_BASE: f64 = 160.0;
 const MOUNTAIN_MAX_RADIUS: f64 = 4500.0;
 
 /// Procedurally generated background mountain mesh.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct MountainMesh {
     /// Flat XYZ vertex buffer for an unindexed triangle soup.
     /// Length is always a multiple of 9 (3 vertices × 3 floats per triangle).
@@ -54,7 +57,7 @@ pub struct MountainMesh {
 /// Decode a track export string into a [`TrackInfo`].
 ///
 /// # Errors
-/// Returns an error if the string is not a valid PolyTrack v6 export code or
+/// Returns an error if the string is not a valid PolyTrack v5 or v6 export code or
 /// if the embedded track data cannot be decoded.
 pub fn decode_track(export_string: &str) -> anyhow::Result<TrackInfo> {
     if export_string.starts_with("PolyTrack14") {
@@ -130,47 +133,38 @@ pub fn decode_track(export_string: &str) -> anyhow::Result<TrackInfo> {
 /// World coordinates are computed as `block.{x,y,z} + track_info.min_{x,y,z}`.
 pub fn pack_track_data(track_info: &TrackInfo) -> Vec<u8> {
     let block_count: usize = track_info.parts.iter().map(|p| p.blocks.len()).sum();
-    let mut buf = vec![0u8; 19 * block_count];
-    let mut off = 0;
+    let mut records = Vec::with_capacity(block_count);
 
     for part in &track_info.parts {
         for block in &part.blocks {
-            buf[off] = part.id;
-            off += 1;
-
-            let wx = block.x as i32 + track_info.min_x;
-            let wy = block.y as i32 + track_info.min_y;
-            let wz = block.z as i32 + track_info.min_z;
-
-            buf[off..off + 4].copy_from_slice(&wx.to_le_bytes());
-            off += 4;
-            buf[off..off + 4].copy_from_slice(&wy.to_le_bytes());
-            off += 4;
-            buf[off..off + 4].copy_from_slice(&wz.to_le_bytes());
-            off += 4;
-
-            buf[off] = block.rotation;
-            off += 1;
-            buf[off] = block.dir as u8;
-            off += 1;
-
-            let cp = block.cp_order.map(|x| x as i32).unwrap_or(-1);
-            buf[off..off + 4].copy_from_slice(&cp.to_le_bytes());
-            off += 4;
+            // DataView.setInt32 wraps world coordinates into 32 bits.
+            let x = track_info.min_x.wrapping_add_unsigned(block.x);
+            let y = track_info.min_y.wrapping_add_unsigned(block.y);
+            let z = track_info.min_z.wrapping_add_unsigned(block.z);
+            // Fixed offsets let the compiler check field bounds at compile time.
+            let mut record = [0u8; 19];
+            record[0] = part.id;
+            record[1..5].copy_from_slice(&x.to_le_bytes());
+            record[5..9].copy_from_slice(&y.to_le_bytes());
+            record[9..13].copy_from_slice(&z.to_le_bytes());
+            record[13] = block.rotation;
+            record[14] = block.dir as u8;
+            record[15..19].copy_from_slice(&block.cp_order.map_or(-1, i32::from).to_le_bytes());
+            records.push(record);
         }
     }
 
-    buf
+    records.into_flattened()
 }
 
 /// Build the procedural mountain collision/background mesh for `track_info`.
 ///
 /// Returns a [`MountainMesh`] with an empty vertex buffer when the computed
-/// radius exceeds [`MOUNTAIN_MAX_RADIUS`]; in that case the WASM module
-/// receives `ptr = 0, len = 0`.
+/// radius exceeds [`MOUNTAIN_MAX_RADIUS`]. The vertex count is then zero.
 pub fn build_mountain_mesh(track_info: &TrackInfo) -> MountainMesh {
-    let (max_x, max_z) = track_bounds(track_info);
-    let radius = mountain_radius(track_info, max_x, max_z);
+    let (width, depth) = track_extents(track_info);
+    let half_span = width.max(depth) as f64 * PART_SIZE as f64 / 2.0;
+    let radius = MOUNTAIN_MIN_RADIUS.max(MOUNTAIN_RADIUS_BASE + half_span * SQRT_2);
 
     if radius > MOUNTAIN_MAX_RADIUS {
         return MountainMesh {
@@ -179,127 +173,107 @@ pub fn build_mountain_mesh(track_info: &TrackInfo) -> MountainMesh {
         };
     }
 
-    let center = mountain_center(track_info, max_x, max_z);
+    let center_x = (track_info.min_x as f64 + width as f64 / 2.0) * PART_SIZE as f64;
+    let center_z = (track_info.min_z as f64 + depth as f64 / 2.0) * PART_SIZE as f64;
     let ring_count = (radius / 10.0).floor() as usize;
-    let rings = generate_rings(ring_count);
-    let vertices = triangulate_rings(&rings, radius);
+    let vertices = triangulate_rings(ring_count, radius);
 
     MountainMesh {
         vertices,
-        offset: [center[0] as f32, 0.0, center[1] as f32],
+        offset: [center_x as f32, 0.0, center_z as f32],
     }
 }
 
-/// Compute the axis-aligned max block coordinates in world space.
-fn track_bounds(track_info: &TrackInfo) -> (i32, i32) {
-    let mut max_x = i32::MIN;
-    let mut max_z = i32::MIN;
+/// The block coordinates are already relative to the track minima.
+/// Measuring extents locally also avoids overflowing signed world coordinates.
+fn track_extents(track_info: &TrackInfo) -> (u32, u32) {
+    let (mut width, mut depth) = (0, 0);
     for part in &track_info.parts {
         for block in &part.blocks {
-            max_x = max_x.max(block.x as i32 + track_info.min_x);
-            max_z = max_z.max(block.z as i32 + track_info.min_z);
+            width = width.max(block.x);
+            depth = depth.max(block.z);
         }
     }
-    (max_x, max_z)
+    (width, depth)
 }
 
-/// Compute the mountain radius from the track's bounding box.
-fn mountain_radius(track_info: &TrackInfo, max_x: i32, max_z: i32) -> f64 {
-    let width = (max_x - track_info.min_x).abs() as f64 * PART_SIZE as f64 / 2.0;
-    let height = (max_z - track_info.min_z).abs() as f64 * PART_SIZE as f64 / 2.0;
-    f64::max(
-        MOUNTAIN_MIN_RADIUS,
-        MOUNTAIN_RADIUS_BASE + f64::max(width, height) * SQRT_2,
-    )
-}
-
-/// Compute the world-space XZ centre of the track's bounding box.
-fn mountain_center(track_info: &TrackInfo, max_x: i32, max_z: i32) -> [f64; 2] {
-    [
-        (track_info.min_x as f64 + (max_x - track_info.min_x) as f64 / 2.0) * PART_SIZE as f64,
-        (track_info.min_z as f64 + (max_z - track_info.min_z) as f64 / 2.0) * PART_SIZE as f64,
-    ]
-}
-
-/// Generate normalised height values for each ring and segment using the
-/// deterministic [`TableRng`].
-///
-/// Segments 0 and 7 are always 0 (ground level) to create natural openings.
-/// Segment 1 has a 50 % chance of being 0, consuming one RNG value regardless.
-fn generate_rings(ring_count: usize) -> Vec<Vec<f64>> {
-    let mut rng = TableRng::default();
-    (0..ring_count)
-        .map(|_| {
-            (0..MOUNTAIN_RING_SEGS)
-                .map(|n| {
-                    if n == 0 || n == 7 || (n == 1 && rng.next() < 0.5) {
-                        0.0
-                    } else {
-                        rng.next()
-                    }
-                })
-                .collect()
-        })
-        .collect()
-}
-
-/// Convert ring height data into an unindexed triangle-soup vertex buffer.
-///
-/// Each ring-segment quad is split into two triangles.  The vertex buffer is
-/// pre-allocated to the exact required size to avoid reallocations.
-fn triangulate_rings(rings: &[Vec<f64>], radius: f64) -> Vec<f32> {
-    let ring_count = rings.len();
-    // Each ring × each segment gap produces 2 triangles × 3 vertices × 3 floats.
-    let mut verts = Vec::with_capacity(ring_count * (MOUNTAIN_RING_SEGS - 1) * 18);
-
-    for e in 0..ring_count {
-        // The browser builds this array with JS Numbers and only narrows when
-        // constructing Float32Array. Doing the trigonometry in f32 changes
-        // collision vertices by several ULPs.
-        let t = (e as f64 / ring_count as f64) * PI * 2.0;
-        let i = ((e + 1) as f64 / ring_count as f64) * PI * 2.0;
-
-        let current = &rings[e];
-        let next = if e + 1 < ring_count {
-            &rings[e + 1]
+/// Generate one radial row. The ends are flat and the second point consumes
+/// an extra RNG draw to decide whether to leave an opening.
+fn generate_ring(rng: &mut TableRng) -> [f64; MOUNTAIN_RING_SEGS] {
+    std::array::from_fn(|n| {
+        if n == 0 || n == MOUNTAIN_RING_SEGS - 1 || (n == 1 && rng.next() < 0.5) {
+            0.0
         } else {
-            &rings[0]
-        };
-
-        for seg in 0..current.len() - 1 {
-            let inner = radius + MOUNTAIN_RING_STEP * seg as f64;
-            let outer = radius + MOUNTAIN_RING_STEP * (seg + 1) as f64;
-
-            // Triangle 1: inner-current, inner-next, outer-next
-            let triangle_1 = [
-                t.cos() * inner,
-                current[seg] * HEIGHT_SCALE,
-                t.sin() * inner,
-                i.cos() * inner,
-                next[seg] * HEIGHT_SCALE,
-                i.sin() * inner,
-                i.cos() * outer,
-                next[seg + 1] * HEIGHT_SCALE,
-                i.sin() * outer,
-            ];
-            verts.extend(triangle_1.map(|v| v as f32));
-            // Triangle 2: inner-current, outer-next, outer-current
-            let triangle_2 = [
-                t.cos() * inner,
-                current[seg] * HEIGHT_SCALE,
-                t.sin() * inner,
-                i.cos() * outer,
-                next[seg + 1] * HEIGHT_SCALE,
-                i.sin() * outer,
-                t.cos() * outer,
-                current[seg + 1] * HEIGHT_SCALE,
-                t.sin() * outer,
-            ];
-            verts.extend(triangle_2.map(|v| v as f32));
+            rng.next()
         }
+    })
+}
+
+// PolyTrack 0.6.3 interpolates between whole degrees. Calling native sin/cos
+// at fractional angles produces different collision geometry. Compute the
+// samples once in the same order as the browser's lookup table.
+static DEGREE_SINES: LazyLock<[f64; 360]> =
+    LazyLock::new(|| std::array::from_fn(|degree| (degree as f64 / 180.0 * PI).sin()));
+
+fn mountain_sin(angle: f64) -> f64 {
+    // Mountain angles, including the cosine shift, are in [0, 5π/2].
+    let wrapped = if angle >= TAU { angle - TAU } else { angle };
+    let degrees = wrapped / TAU * 360.0;
+    let index = degrees as usize;
+    let fraction = degrees - index as f64;
+    let table = &*DEGREE_SINES;
+    table[index % 360] * (1.0 - fraction) + table[(index + 1) % 360] * fraction
+}
+
+/// Transform each distinct point once, using JS Number precision until
+/// narrowing the final XYZ values as a Float32Array would.
+fn ring_points(
+    heights: [f64; MOUNTAIN_RING_SEGS],
+    radius: f64,
+    angle: f64,
+) -> [[f32; 3]; MOUNTAIN_RING_SEGS] {
+    let cos = mountain_sin(angle + FRAC_PI_2);
+    let sin = mountain_sin(angle);
+    std::array::from_fn(|seg| {
+        let r = radius + MOUNTAIN_RING_STEP * seg as f64;
+        [
+            (cos * r) as f32,
+            (heights[seg] * HEIGHT_SCALE) as f32,
+            (sin * r) as f32,
+        ]
+    })
+}
+
+/// Stream adjacent rows into the final triangle buffer in browser order.
+/// The only heap allocation is the final unindexed mesh.
+fn triangulate_rings(ring_count: usize, radius: f64) -> Vec<f32> {
+    let mut vertices = Vec::with_capacity(ring_count * (MOUNTAIN_RING_SEGS - 1) * 6);
+    let mut rng = TableRng::default();
+    let first = ring_points(generate_ring(&mut rng), radius, 0.0);
+    let mut current = first;
+
+    for e in 1..=ring_count {
+        // The browser's lookup wraps 2π to zero at the seam.
+        let next = if e == ring_count {
+            first
+        } else {
+            let angle = (e as f64 / ring_count as f64) * PI * 2.0;
+            ring_points(generate_ring(&mut rng), radius, angle)
+        };
+        for seg in 0..MOUNTAIN_RING_SEGS - 1 {
+            vertices.extend_from_slice(&[
+                current[seg],
+                next[seg],
+                next[seg + 1],
+                current[seg],
+                next[seg + 1],
+                current[seg + 1],
+            ]);
+        }
+        current = next;
     }
 
-    verts
+    vertices.into_flattened()
 }
 
 /// Deterministic table-based pseudo-RNG used exclusively for mountain
@@ -565,6 +539,28 @@ mod tests {
     }
 
     #[test]
+    fn extreme_world_coordinates_wrap_only_on_the_wire() {
+        let t = track(
+            i32::MAX,
+            0,
+            0,
+            vec![Part {
+                id: 1,
+                blocks: vec![block(1, 0, 0, None)],
+                amount: 1,
+            }],
+        );
+        let buf = pack_track_data(&t);
+        assert_eq!(&buf[1..5], &i32::MIN.to_le_bytes());
+        let mesh = build_mountain_mesh(&t);
+        assert_eq!(
+            mesh.offset[0],
+            ((i32::MAX as f64 + 0.5) * PART_SIZE as f64) as f32
+        );
+        assert_eq!(mesh.vertices.len(), 20 * 7 * 18);
+    }
+
+    #[test]
     fn pack_total_length_two_parts() {
         let p0 = Part {
             id: 1,
@@ -623,10 +619,10 @@ mod tests {
     }
 
     #[test]
-    fn generate_rings_shape() {
-        let rings = generate_rings(3);
-        assert_eq!(rings.len(), 3);
-        for ring in &rings {
+    fn generate_ring_shape() {
+        let mut rng = TableRng::default();
+        for _ in 0..3 {
+            let ring = generate_ring(&mut rng);
             assert_eq!(ring.len(), MOUNTAIN_RING_SEGS);
             assert_eq!(ring[0], 0.0); // segment 0 always flat
             assert_eq!(ring[7], 0.0); // segment 7 always flat
@@ -636,8 +632,7 @@ mod tests {
     #[test]
     fn mountain_vertices_match_browser_float_bits() {
         // Chrome/Three.js computes in Number (f64), then Float32Array narrows.
-        let rings = generate_rings(20);
-        let vertices = triangulate_rings(&rings, 200.0);
+        let vertices = triangulate_rings(20, 200.0);
         let bits: Vec<u32> = vertices[..9].iter().map(|v| v.to_bits()).collect();
         assert_eq!(
             bits,

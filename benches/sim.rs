@@ -5,13 +5,13 @@ use polysim::{
 };
 
 // Summer 1
-const TRACK: &str = "PolyTrack24pdrVdskciFE8XCb3wRMNeeewNMvHNe2G3XftlmdkmRaPuRSkZdjoSysIWv4pl4S1STwDRzKiHJBJ44eVK0lkDs4GjdNUOdkl0FmEorcHZ02TdYD1uJUV6qgwRXKwjucnL0y81hxFFHx9yNOANRKFKNfS627RCOiwqLSqIoFlBca72GYWC0GAph3jAGQtbwLcAkYThEeuF9olyBEAFh0XtTDTYWzuHpCktWNeOnLnZuqGFmva4dRuBGoHED6dZNjEIIRZnQi3pt03tqWqgE5dojDp2nTLy0KJWBW7PRI69Ol7TOmESCvFQeAOFbrxfGDd3AbV9Au1jAqVdYY3W7YRJGbqEAj05u8aNQRzmVnPkJj1iljU51pCgrLeqSY2pUtaXYcKJNeIKQYs9T2LfGeQrsUYVLT25i1IU2N3Bl8l1leqWa9Ahmk9D3UmwcQNnSBlynlISO23aJaNFjeS5gW8IMsZRsfpcE4qbRabrXIDJBNlQy7t1BCfEjwGyXJt5vZKi4LMYIM4xTlsZZHXuz8k9QEeJs9gJpIv9MVynPlZt002SGkTjkEk3U8NkhGeJuPFiv0jNS91k0LET77Mr8ImufhDgY6cfjVPkwhV7MSaMR7Z1IQcesNq4wmIYcObELODkoehQuEC9mcr6ovy3p6aXdqvDXi2dtnRcbPAfYsve3RkAYafM3mK1vkMh37PuK1XIBQezZPwtmoeUfkigd4vXUuVvhifBxn4el3ZxffRWOLmHX06B9wQBrhr8Mr3xadI2F1aPEDngAqfOgzbbHRTneH6mRhxgIldZEyi8Wc5jd2gygS0y0desgpuAyAeNMmDcLcLie5B2lzyQ1zIHQQzWF1vJjmtnfbC6UIXy6yI5zGyGyPxa9gw8E3BU0sVT9VCSCdJXhtVQcW0SRbtBeI8nKHHXfKgve2NTrheuJ4wTUmGci0Na49RGxeHZE3fMjY6k9EjbtFPLjZdKvZm6BhORyuwuWOEM1EQqSISU7ext7lwBY4JdtTVjUhtxALC37eRG3HgcqviUavOESJ2eV2ZvkpRw8y6wejYq0wHN1xCErYWzOucVFPqVFYj4ATHrW5aZPzdm7sSMHv8WyeEVdJ8fN1lsmEm19fWvLhLf9lpyecfsJBbIsISLTt5HEQYfe9keEbFMVCy1L7lLywRopov0q76br3oM0WaQqp2Yf380jZHzEeGnkMqBqBivxoHWXHSSm38jeRzvt53NWecbE51qtjqeC6m0bvmRjnO8rHDfzXtNmd38iRhPGSn5Ib19VPzBeF5SFqB5gb6T2v0KsxReMyCc7YWaDQgWfzZd1kuuE7OWSkjYGPp4bfJZnu9KpkteZjpuqweFhY2FBqHxSyYxe7ZEYAepeBIIkMetGNhgeOxaNLjve8nNlcfGHD7FsGXhIkGHBJ0HvfAUfojDoO4Hne5oQn51oeLkEz2Efdke7OyE3SoCbk50cfrzvYsY8mMmcmsVeScqj2rOfS9epl5fpQFGqjhGHVXY83C4WEB6WTHjwueP3tYLCGCZiHyc0WeEcupH1Cps0mmikCQnnfvfKG12peXnT1XNIfZEoaEy9aAeQ6ciSb4Gm0pSyR1UFqclSEBfKq5MeIySoPFFiLRcK8mztlSDeujKhYkksZ28j57oG8nmFx2siyrewpyIEvczxnW2Unyqnlt7VqvNY4zoVCfKtrrBCb7w8zjheyXMAeqo6HTRwTOhjSBSoyaf9fQCgsPOdIuMfPgaGstZ";
+const TRACK: &str = include_str!("../examples/summer1.txt");
 const WASM: &str = "physics.wasm";
 
 fn make_worker() -> SimulationWorker {
     let engine = create_engine();
     let (phys, _) = PolyTrackPhysics::from_file(&engine, WASM).unwrap();
-    let prepared = PreparedTrack::from_export_string(TRACK).unwrap();
+    let prepared = PreparedTrack::from_export_string(TRACK.trim()).unwrap();
     let mut worker = SimulationWorker::new(phys, prepared).unwrap();
     worker.init().unwrap();
     worker
@@ -42,8 +42,7 @@ fn bench_single_car(c: &mut Criterion) {
                             .unwrap();
                         worker.update_car(0).unwrap();
                     }
-                    // Reset for next iteration - reuses the car's state
-                    // buffer instead of freeing and reallocating it.
+                    // Historical benchmark includes the cost of respawning.
                     worker.reset_car(0).unwrap();
                 });
             },
@@ -84,7 +83,7 @@ fn bench_multi_car(c: &mut Criterion) {
                             worker.update_car(id).unwrap();
                         }
                     }
-                    // Reset all cars - reuses each car's state buffer.
+                    // Include the cost of respawning all cars.
                     for id in 0..n_cars as u32 {
                         worker.reset_car(id).unwrap();
                     }
@@ -122,7 +121,7 @@ fn bench_car_lifecycle(c: &mut Criterion) {
 // Cost of PreparedTrack::from_export_string - should be done once
 fn bench_track_decode(c: &mut Criterion) {
     c.bench_function("track_decode", |b| {
-        b.iter(|| PreparedTrack::from_export_string(TRACK).unwrap());
+        b.iter(|| PreparedTrack::from_export_string(TRACK.trim()).unwrap());
     });
 }
 
@@ -151,6 +150,99 @@ fn bench_worker_spawn(c: &mut Criterion) {
     group.finish();
 }
 
+fn bench_search(c: &mut Criterion) {
+    use std::hint::black_box;
+    let mut sim = make_worker();
+    sim.create_car(0).unwrap();
+    let forward = PlayerController {
+        up: true,
+        ..Default::default()
+    };
+    let turn = PlayerController {
+        right: true,
+        ..forward
+    };
+    sim.set_car_controls(0, forward).unwrap();
+    sim.advance_car(0, 2000).unwrap();
+    let saved = sim.snapshot().unwrap();
+
+    let mut group = c.benchmark_group("search");
+    group.sample_size(10);
+    // Compare the cost of one more candidate after a common 2,000-tick
+    // prefix. The shared prefix and snapshot are paid once outside timing.
+    group.bench_function("replay", |b| {
+        b.iter(|| {
+            sim.reset_car(0).unwrap();
+            sim.set_car_controls(0, forward).unwrap();
+            sim.advance_car(0, 2000).unwrap();
+            sim.set_car_controls(0, turn).unwrap();
+            black_box(sim.advance_car(0, 250).unwrap());
+        })
+    });
+    group.bench_function("restore", |b| {
+        b.iter(|| {
+            sim.restore(&saved).unwrap();
+            sim.set_car_controls(0, turn).unwrap();
+            black_box(sim.advance_car(0, 250).unwrap());
+        })
+    });
+    for workers in [1usize, 4] {
+        group.bench_with_input(BenchmarkId::new("batch16", workers), &workers, |b, &n| {
+            b.iter(|| {
+                saved
+                    .evaluate(&[turn; 16], n, |worker, &input| {
+                        worker.set_car_controls(0, input)?;
+                        worker.advance_car(0, 250)
+                    })
+                    .unwrap()
+            });
+        });
+    }
+    group.finish();
+}
+
+fn bench_costs(c: &mut Criterion) {
+    use std::{
+        hint::black_box,
+        time::{Duration, Instant},
+    };
+    let prep = PreparedTrack::from_export_string(TRACK.trim()).unwrap();
+    c.bench_function("track_clone", |b| b.iter(|| black_box(prep.clone())));
+    c.bench_function("asset_decode", |b| {
+        b.iter(|| polysim::data_reader::load_assets(polysim::data_reader::SIM_DATA))
+    });
+    let mut worker = make_worker();
+    worker.create_car(0).unwrap();
+    let forward = PlayerController {
+        up: true,
+        ..Default::default()
+    };
+    // Keep reset out of the stopwatch. Both modes execute exactly 1,000
+    // physics ticks, varying only how often Rust reads the result.
+    for batched in [false, true] {
+        let label = if batched { "batch_1000" } else { "steps_1000" };
+        c.bench_function(label, |b| {
+            b.iter_custom(|iterations| {
+                let mut elapsed = Duration::ZERO;
+                for _ in 0..iterations {
+                    worker.reset_car(0).unwrap();
+                    worker.set_car_controls(0, forward).unwrap();
+                    let start = Instant::now();
+                    if batched {
+                        black_box(worker.advance_car(0, 1000).unwrap());
+                    } else {
+                        for _ in 0..1000 {
+                            black_box(worker.update_car(0).unwrap());
+                        }
+                    }
+                    elapsed += start.elapsed();
+                }
+                elapsed
+            })
+        });
+    }
+}
+
 criterion_group!(
     benches,
     bench_single_car,
@@ -158,5 +250,7 @@ criterion_group!(
     bench_car_lifecycle,
     bench_track_decode,
     bench_worker_spawn,
+    bench_costs,
+    bench_search,
 );
 criterion_main!(benches);

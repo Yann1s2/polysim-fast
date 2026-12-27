@@ -1,7 +1,8 @@
 //! The live WASM physics instance.
 
+use sha2::{Digest, Sha256};
 use wasmtime::{
-    Engine, Linker, Memory, Module, Store, TypedFunc, WasmParams, WasmResults, format_err,
+    Engine, Instance, Linker, Memory, Module, Store, TypedFunc, WasmParams, WasmResults, format_err,
 };
 
 use super::{
@@ -40,22 +41,22 @@ pub fn create_linker(engine: &Engine) -> Result<PhysicsLinker, PhysicsError> {
 /// # Instantiation
 ///
 /// For a single worker:
-/// ```rust
+/// ```no_run
 /// # use polysim::physics::{create_engine, PolyTrackPhysics};
 /// let engine = create_engine();
 /// let (physics, _module) = PolyTrackPhysics::from_file(&engine, "physics.wasm")?;
-/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// # Ok::<(), anyhow::Error>(())
 /// ```
 ///
 /// For multiple workers sharing one compiled module (cheaper):
-/// ```rust
+/// ```no_run
 /// # use polysim::physics::{create_engine, PolyTrackPhysics};
 /// # use wasmtime::Module;
 /// let engine = create_engine();
 /// let module = Module::from_file(&engine, "physics.wasm")?;
 /// let worker_a = PolyTrackPhysics::from_module(&engine, &module)?;
 /// let worker_b = PolyTrackPhysics::from_module(&engine, &module)?;
-/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// # Ok::<(), anyhow::Error>(())
 /// ```
 ///
 /// [`call`]: PolyTrackPhysics::call
@@ -63,6 +64,33 @@ pub struct PolyTrackPhysics {
     store: Store<HostState>,
     memory: Memory,
     exports: Exports,
+    instance: Instance,
+    // Set only for modules whose complete mutable state is understood.
+    snapshot_module: Option<Module>,
+}
+
+/// The original 0.6.2/0.6.3 Emscripten build. This module has one mutable
+/// global (the stack pointer), a fixed dispatch table and one linear memory.
+/// A different build could keep state elsewhere even with identical exports.
+const SNAPSHOT_WASM: &str = "d4ef02676973d41afc34b23b5248f6950b35dc4cc7e3047e3a9c6bd88e4c180e";
+
+pub(crate) struct PhysicsSnapshot {
+    module: Module,
+    heap: Box<[u8]>,
+    stack: i32,
+}
+
+impl PhysicsSnapshot {
+    pub(crate) fn spawn(&self) -> Result<PolyTrackPhysics, PhysicsError> {
+        let mut physics = PolyTrackPhysics::from_module(self.module.engine(), &self.module)?;
+        physics.snapshot_module = Some(self.module.clone());
+        physics.restore(self)?;
+        Ok(physics)
+    }
+
+    pub(crate) fn byte_len(&self) -> usize {
+        self.heap.len()
+    }
 }
 
 impl PolyTrackPhysics {
@@ -73,8 +101,19 @@ impl PolyTrackPhysics {
     ///
     /// [`from_module`]: Self::from_module
     pub fn from_file(engine: &Engine, wasm_path: &str) -> Result<(Self, Module), PhysicsError> {
-        let module = Module::from_file(engine, wasm_path)?;
-        let physics = Self::from_module(engine, &module)?;
+        let bytes =
+            std::fs::read(wasm_path).map_err(|e| format_err!("cannot read {wasm_path}: {e}"))?;
+        Self::from_bytes(engine, &bytes)
+    }
+
+    /// Load a module from bytes. Like [`Self::from_file`], this enables
+    /// snapshots for the supported physics build by checking its digest.
+    pub fn from_bytes(engine: &Engine, bytes: &[u8]) -> Result<(Self, Module), PhysicsError> {
+        let module = Module::new(engine, bytes)?;
+        let mut physics = Self::from_module(engine, &module)?;
+        if format!("{:x}", Sha256::digest(bytes)) == SNAPSHOT_WASM {
+            physics.snapshot_module = Some(module.clone());
+        }
         Ok((physics, module))
     }
 
@@ -139,7 +178,57 @@ impl PolyTrackPhysics {
             store,
             exports,
             memory,
+            instance,
+            snapshot_module: None,
         })
+    }
+
+    pub(crate) fn snapshot(&mut self) -> Result<PhysicsSnapshot, PhysicsError> {
+        let module = self.snapshot_module.clone().ok_or_else(|| {
+            format_err!(
+                "snapshots require the original 0.6.2/0.6.3 WASM loaded via from_file or from_bytes"
+            )
+        })?;
+        let get_stack = self
+            .instance
+            .get_typed_func::<(), i32>(&mut self.store, "w")?;
+        let stack = self.call(&get_stack, ())?;
+        Ok(PhysicsSnapshot {
+            module,
+            heap: self.memory.data(&self.store).into(),
+            stack,
+        })
+    }
+
+    pub(crate) fn restore(&mut self, saved: &PhysicsSnapshot) -> Result<(), PhysicsError> {
+        if !self
+            .snapshot_module
+            .as_ref()
+            .is_some_and(|m| Module::same(m, &saved.module))
+        {
+            return Err(format_err!("snapshot belongs to a different compiled module").into());
+        }
+        let current = self.memory.data_size(&self.store);
+        // WebAssembly cannot shrink memory. Recreate a grown or aborted
+        // instance so memory.size, malloc and the host exit status all agree.
+        if current > saved.heap.len() || self.store.data().exited {
+            *self = saved.spawn()?;
+            return Ok(());
+        }
+        if current < saved.heap.len() {
+            self.memory.grow(
+                &mut self.store,
+                ((saved.heap.len() - current) / 65536) as u64,
+            )?;
+        }
+        let set_stack = self
+            .instance
+            .get_typed_func::<i32, ()>(&mut self.store, "u")?;
+        self.call(&set_stack, saved.stack)?;
+        self.memory
+            .data_mut(&mut self.store)
+            .copy_from_slice(&saved.heap);
+        Ok(())
     }
 
     /// Allocate `data.len()` bytes in WASM heap, copy `data` into them, and
@@ -194,13 +283,15 @@ impl PolyTrackPhysics {
     /// [`alloc_bytes`]: Self::alloc_bytes
     pub fn wasm_slice(&self, ptr: i32, len: usize) -> Result<&[u8], PhysicsError> {
         let offset = ptr as usize;
-        let heap = self.memory.data(&self.store).len();
-
-        if offset.checked_add(len).is_none_or(|end| end > heap) {
-            return Err(PhysicsError::OutOfBounds { offset, len, heap });
-        }
-
-        Ok(&self.memory.data(&self.store)[offset..offset + len])
+        let bytes = self.memory.data(&self.store);
+        bytes
+            .get(offset..)
+            .and_then(|tail| tail.get(..len))
+            .ok_or(PhysicsError::OutOfBounds {
+                offset,
+                len,
+                heap: bytes.len(),
+            })
     }
 
     /// Call a typed WASM export, checking for a graceful exit before and after.

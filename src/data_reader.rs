@@ -189,9 +189,20 @@ impl<'a> Reader<'a> {
     /// Read a length-prefixed `f32` array (`u32` count then `count` × `f32`).
     fn vec_f32(&mut self) -> Vec<f32> {
         let len = self.u32() as usize;
-        let mut out = Vec::with_capacity(len);
-        for _ in 0..len {
-            out.push(self.f32());
+        // Read the unaligned packed array in one copy on little-endian hosts.
+        // Check the byte length before allocating from a possibly corrupt count.
+        let bytes = len.checked_mul(4).expect("vertex byte count overflow");
+        assert!(
+            bytes <= self.cur.get_ref().len() - self.cur.position() as usize,
+            "unexpected EOF reading f32"
+        );
+        let mut out = vec![0.0f32; len];
+        self.cur
+            .read_exact(bytemuck::cast_slice_mut(&mut out))
+            .expect("unexpected EOF reading f32");
+        #[cfg(target_endian = "big")]
+        for value in &mut out {
+            *value = f32::from_bits(value.to_bits().swap_bytes());
         }
         out
     }

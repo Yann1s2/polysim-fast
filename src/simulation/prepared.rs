@@ -8,7 +8,7 @@
 //!
 //! [`SimulationWorker`]: super::worker::SimulationWorker
 
-use std::collections::HashMap;
+use std::sync::{Arc, LazyLock};
 
 use anyhow::anyhow;
 use polytrack_codes::v6::{Block, TrackInfo};
@@ -17,17 +17,35 @@ use super::{
     track::{MountainMesh, build_mountain_mesh, decode_track, pack_track_data},
     types::{FINISH_LINE_IDS, PART_SIZE, StartTransform, face_rotation},
 };
-use crate::data_reader::{TrackPart, assets};
+use crate::data_reader::assets;
+
+// The asset catalogue is immutable and track codes store one-byte part IDs.
+// Build this small lookup once, independent of the number of tracks or workers.
+static START_OFFSETS: LazyLock<[Option<[f32; 3]>; 256]> = LazyLock::new(|| {
+    let mut offsets = [None; 256];
+    for part in &assets().track_parts {
+        if let Ok(id) = u8::try_from(part.id) {
+            offsets[id as usize] = part.start_offset;
+        }
+    }
+    offsets
+});
 
 /// All data derived from a track export string that can be computed without a
 /// WASM instance.
 ///
 /// Construct with [`PreparedTrack::from_export_string`] and pass to
-/// [`SimulationWorker::new`].
+/// [`SimulationWorker::new`]. Cloning this handle shares the immutable buffers
+/// with other workers in constant time, including across threads.
 ///
 /// [`SimulationWorker::new`]: super::worker::SimulationWorker::new
 #[derive(Debug, Clone)]
 pub struct PreparedTrack {
+    pub(super) data: Arc<TrackData>,
+}
+
+#[derive(Debug)]
+pub(super) struct TrackData {
     /// Binary track blob in the 19-bytes-per-block format expected by WASM.
     pub(super) track_bytes: Vec<u8>,
     /// Procedurally generated mountain collision mesh.
@@ -52,7 +70,7 @@ pub struct PreparedTrack {
 }
 
 impl PreparedTrack {
-    /// Decode and prepare all static track data from a PolyTrack v6 export
+    /// Decode and prepare all static track data from a PolyTrack v5 or v6 export
     /// string.
     ///
     /// # Errors
@@ -69,16 +87,7 @@ impl PreparedTrack {
             .max()
             .unwrap_or(0);
 
-        // Index assets by part ID once; shared between find_start_block
-        // and the checkpoint position builder below.
-        let asset_data = assets();
-        let asset_by_id: HashMap<u8, &TrackPart> = asset_data
-            .track_parts
-            .iter()
-            .map(|p| (p.id as u8, p))
-            .collect();
-
-        let start_block = find_start_block(&track_info, &asset_by_id)?;
+        let start_block = find_start_block(&track_info)?;
         let start = calculate_start_transform(&start_block, &track_info);
         let track_bytes = pack_track_data(&track_info);
         let mountain = build_mountain_mesh(&track_info);
@@ -108,31 +117,33 @@ impl PreparedTrack {
             .collect();
 
         Ok(Self {
-            track_bytes,
-            mountain,
-            start,
-            max_checkpoint,
-            checkpoint_positions,
-            finish_positions,
+            data: Arc::new(TrackData {
+                track_bytes,
+                mountain,
+                start,
+                max_checkpoint,
+                checkpoint_positions,
+                finish_positions,
+            }),
         })
     }
 
     /// Returns the highest checkpoint index present on the track (0 = no checkpoints).
     #[must_use]
     pub fn max_checkpoint(&self) -> u16 {
-        self.max_checkpoint
+        self.data.max_checkpoint
     }
 
     /// Returns the number of finish-line blocks on the track.
     #[must_use]
     pub fn finish_block_count(&self) -> usize {
-        self.finish_positions.len()
+        self.data.finish_positions.len()
     }
 
     /// Returns the car's world-space spawn position.
     #[must_use]
     pub fn start_position(&self) -> [f32; 3] {
-        self.start.position
+        self.data.start.position
     }
 }
 
@@ -147,25 +158,19 @@ struct StartBlock<'a> {
 /// `start_order` among all parts that have a `start_offset` in the asset
 /// database.
 ///
-/// Parts whose ID is not present in `asset_by_id` are silently skipped -
+/// Parts whose ID is not present in the catalogue are silently skipped -
 /// they cannot be start parts, and this matches the original game's behaviour
 /// where an unknown part just fails the `.find()` lookup and `continue`s.
 ///
 /// # Errors
 /// Returns an error if a start-part block is missing its `start_order` field,
 /// or if the track has no start position at all.
-fn find_start_block<'a>(
-    track_info: &'a TrackInfo,
-    asset_by_id: &HashMap<u8, &TrackPart>,
-) -> anyhow::Result<StartBlock<'a>> {
+fn find_start_block(track_info: &TrackInfo) -> anyhow::Result<StartBlock<'_>> {
     let mut best: Option<(u32, StartBlock)> = None;
+    let offsets = &*START_OFFSETS;
 
     for part in &track_info.parts {
-        // Unknown part IDs are silently skipped - they cannot be start parts.
-        let Some(part_data) = asset_by_id.get(&part.id) else {
-            continue;
-        };
-        let Some(start_offset) = part_data.start_offset else {
+        let Some(start_offset) = offsets[part.id as usize] else {
             continue;
         };
 
@@ -221,11 +226,8 @@ fn calculate_start_transform(start: &StartBlock, track_info: &TrackInfo) -> Star
         quaternion,
     );
 
-    let position = [
-        ((start.block.x as i32 + track_info.min_x) as f64 * PART_SIZE as f64 + offset[0]) as f32,
-        ((start.block.y as i32 + track_info.min_y) as f64 * PART_SIZE as f64 + offset[1]) as f32,
-        ((start.block.z as i32 + track_info.min_z) as f64 * PART_SIZE as f64 + offset[2]) as f32,
-    ];
+    let origin = block_origin(start.block, track_info);
+    let position = std::array::from_fn(|i| (origin[i] + offset[i]) as f32);
 
     StartTransform {
         position,
@@ -266,10 +268,15 @@ fn apply_quaternion(v: [f64; 3], q: [f64; 4]) -> [f64; 3] {
 /// World position = `(local + min) * PART_SIZE`.
 #[inline]
 pub(crate) fn block_world_pos(block: &Block, track_info: &TrackInfo) -> [f32; 3] {
+    block_origin(block, track_info).map(|v| v as f32)
+}
+
+// Use JS Number precision for the sum, even at the limits of i32.
+fn block_origin(block: &Block, track_info: &TrackInfo) -> [f64; 3] {
     [
-        (block.x as i32 + track_info.min_x) as f32 * PART_SIZE,
-        (block.y as i32 + track_info.min_y) as f32 * PART_SIZE,
-        (block.z as i32 + track_info.min_z) as f32 * PART_SIZE,
+        (block.x as f64 + track_info.min_x as f64) * PART_SIZE as f64,
+        (block.y as f64 + track_info.min_y as f64) * PART_SIZE as f64,
+        (block.z as f64 + track_info.min_z as f64) * PART_SIZE as f64,
     ]
 }
 
@@ -278,23 +285,66 @@ pub(crate) fn block_world_pos(block: &Block, track_info: &TrackInfo) -> [f32; 3]
 ///
 /// Returns `None` if `candidates` is empty.
 pub(crate) fn nearest_position(origin: &[f32; 3], candidates: &[[f32; 3]]) -> Option<[f32; 3]> {
-    candidates
-        .iter()
-        .map(|p| {
-            let dx = p[0] - origin[0];
-            let dy = p[1] - origin[1];
-            let dz = p[2] - origin[2];
-            (dx * dx + dy * dy + dz * dz, *p)
-        })
-        .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap())
-        .map(|(_, p)| p)
+    let (&first, rest) = candidates.split_first()?;
+    if rest.is_empty() {
+        return Some(first);
+    }
+
+    let distance = |p: [f32; 3]| {
+        let dx = p[0] - origin[0];
+        let dy = p[1] - origin[1];
+        let dz = p[2] - origin[2];
+        dx * dx + dy * dy + dz * dz
+    };
+    let mut best = first;
+    let mut best_distance = distance(first);
+    for &point in rest {
+        let d = distance(point);
+        // Keep the first target on ties or unordered distances (NaN).
+        if d < best_distance {
+            best = point;
+            best_distance = d;
+        }
+    }
+    Some(best)
 }
 
 #[cfg(test)]
 mod tests {
     use polytrack_codes::v6::{Block, Direction, Environment, TrackInfo};
+    use sha2::{Digest, Sha256};
 
     use super::*;
+
+    const SUMMER_1: &str = include_str!("../../examples/summer1.txt");
+
+    #[test]
+    fn clones_share_prepared_buffers() {
+        let track = PreparedTrack::from_export_string(SUMMER_1.trim()).unwrap();
+        let other = track.clone();
+        assert!(Arc::ptr_eq(&track.data, &other.data));
+        drop(track);
+        assert_eq!(other.start_position(), [318.65, 55.35, 20.0]);
+    }
+
+    #[test]
+    fn summer_1_matches_browser_geometry() {
+        let track = PreparedTrack::from_export_string(SUMMER_1.trim()).unwrap();
+        assert_eq!(track.data.track_bytes.len(), 679 * 19);
+        let mesh = &track.data.mountain;
+        assert_eq!(mesh.offset, [0.0, 0.0, 70.0]);
+        assert_eq!(mesh.vertices.len(), 7686);
+        // PolyTrack 0.6.3 Float32Array for Summer 1. Its 61 angular steps
+        // exercise fractional-degree interpolation and the closing seam.
+        let mut digest = Sha256::new();
+        for value in &mesh.vertices {
+            digest.update(value.to_le_bytes());
+        }
+        assert_eq!(
+            format!("{:x}", digest.finalize()),
+            "49557da88e49b698ddcafb24bdbc9b510b253a45711081e20e8ba9e2681e86cc"
+        );
+    }
 
     fn blk(x: u32, y: u32, z: u32) -> Block {
         Block {
@@ -346,6 +396,12 @@ mod tests {
     }
 
     #[test]
+    fn world_pos_preserves_large_positive_totals() {
+        let origin = block_origin(&blk(1, 0, 0), &ti(i32::MAX, 0, 0));
+        assert_eq!(origin[0], 2_147_483_648.0 * PART_SIZE as f64);
+    }
+
+    #[test]
     fn world_pos_cancels_to_zero() {
         assert_eq!(
             block_world_pos(&blk(5, 10, 3), &ti(-5, -10, -3)),
@@ -376,6 +432,19 @@ mod tests {
         assert_eq!(
             nearest_position(&[0.0; 3], &[[3.0, 4.0, 0.0]]),
             Some([3.0, 4.0, 0.0])
+        );
+    }
+
+    #[test]
+    fn nearest_preserves_order_for_ties_and_invalid_distances() {
+        let candidates = [[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
+        assert_eq!(
+            nearest_position(&[0.0; 3], &candidates),
+            Some(candidates[0])
+        );
+        assert_eq!(
+            nearest_position(&[f32::NAN; 3], &candidates),
+            Some(candidates[0])
         );
     }
 

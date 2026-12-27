@@ -2,7 +2,7 @@
 //!
 //! Each call to [`SimulationWorker::update_car`] causes the WASM module to
 //! write 227 bytes into a shared buffer.  The first 4 bytes are a
-//! version/padding header; [`CarState::deserialize`] receives the remaining
+//! car ID header; [`CarState::deserialize`] receives the remaining
 //! 223 bytes as a `&[u8]` slice directly from WASM linear memory - no copy.
 //!
 //! [`SimulationWorker::update_car`]: super::worker::SimulationWorker::update_car
@@ -183,8 +183,8 @@ impl CarState {
         };
 
         let next_checkpoint_index = r.u16_le().context("next_checkpoint_index")?;
-        let position = r.vec3().context("position")?;
-        let quaternion = r.vec4().context("quaternion")?;
+        let position = r.vector::<3>().context("position")?;
+        let quaternion = r.vector::<4>().context("quaternion")?;
 
         let impulse_count = r.u8().context("impulse count")?;
         if impulse_count > 4 {
@@ -203,19 +203,19 @@ impl CarState {
             if wheel_present[i] {
                 wheel_contacts[i] = Some(WheelContact {
                     position: r
-                        .vec3()
+                        .vector::<3>()
                         .with_context(|| format!("wheel_contact[{i}].position"))?,
                     normal: r
-                        .vec3()
+                        .vector::<3>()
                         .with_context(|| format!("wheel_contact[{i}].normal"))?,
                 });
             }
         }
 
-        let wheel_suspension_lengths = r.vec4().context("wheel_suspension_lengths")?;
-        let wheel_suspension_velocities = r.vec4().context("wheel_suspension_velocities")?;
-        let wheel_delta_rotations = r.vec4().context("wheel_delta_rotations")?;
-        let wheel_skid_info = r.vec4().context("wheel_skid_info")?;
+        let wheel_suspension_lengths = r.vector::<4>().context("wheel_suspension_lengths")?;
+        let wheel_suspension_velocities = r.vector::<4>().context("wheel_suspension_velocities")?;
+        let wheel_delta_rotations = r.vector::<4>().context("wheel_delta_rotations")?;
+        let wheel_skid_info = r.vector::<4>().context("wheel_skid_info")?;
         let steering = r.f32_le().context("steering")?;
 
         let control_byte = r.u8().context("control byte")?;
@@ -326,17 +326,19 @@ impl<'a> Cursor<'a> {
         Ok(v)
     }
 
-    fn vec3(&mut self) -> anyhow::Result<[f32; 3]> {
-        Ok([self.f32_le()?, self.f32_le()?, self.f32_le()?])
-    }
-
-    fn vec4(&mut self) -> anyhow::Result<[f32; 4]> {
-        Ok([
-            self.f32_le()?,
-            self.f32_le()?,
-            self.f32_le()?,
-            self.f32_le()?,
-        ])
+    // Positions and wheel data are unaligned on the wire. Read an entire
+    // vector with one checked slice, preserving the exact f32 bit patterns.
+    fn vector<const N: usize>(&mut self) -> anyhow::Result<[f32; N]>
+    where
+        [f32; N]: bytemuck::Pod,
+    {
+        let len = N * 4;
+        self.require(len)?;
+        let values: [f32; N] = bytemuck::pod_read_unaligned(&self.buf[self.pos..self.pos + len]);
+        self.pos += len;
+        #[cfg(target_endian = "big")]
+        let values = values.map(|v| f32::from_bits(v.to_bits().swap_bytes()));
+        Ok(values)
     }
 }
 

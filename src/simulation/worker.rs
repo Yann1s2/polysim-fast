@@ -2,11 +2,12 @@
 
 use anyhow::{Context, anyhow, bail};
 use bytemuck::cast_slice;
+use rayon::prelude::*;
 
 use super::{car_state::CarState, prepared::PreparedTrack, types::PlayerController};
 use crate::{
     data_reader::{Detector, assets},
-    physics::{Exports, PolyTrackPhysics},
+    physics::{Exports, PhysicsSnapshot, PolyTrackPhysics},
 };
 
 /// Upper bound on `car_id`, since ids are used to directly index a dense
@@ -15,8 +16,78 @@ use crate::{
 const MAX_CAR_ID: u32 = 1 << 16;
 
 /// Per-car state tracked on the Rust side.
+#[derive(Clone)]
 struct Car {
     controls: PlayerController,
+}
+
+/// An immutable save point for a complete worker, including all cars and inputs.
+///
+/// Reuse it to try different inputs after a common prefix. A snapshot owns
+/// one copy of WASM memory (at least 16 MiB). Share it by reference across
+/// threads and call [`Self::spawn`] once per thread.
+pub struct SimulationSnapshot {
+    physics: PhysicsSnapshot,
+    cars: Vec<Option<Car>>,
+    state_buffer_ptr: i32,
+    prepared: PreparedTrack,
+}
+
+impl SimulationSnapshot {
+    /// Start an independent worker at exactly this tick. Its module and
+    /// track are shared, while the WASM heap is private. No init is needed.
+    pub fn spawn(&self) -> anyhow::Result<SimulationWorker> {
+        let physics = self.physics.spawn()?;
+        Ok(SimulationWorker {
+            exports: physics.exports(),
+            physics,
+            cars: self.cars.clone(),
+            state_buffer_ptr: self.state_buffer_ptr,
+            prepared: self.prepared.clone(),
+            initialized: true,
+        })
+    }
+
+    /// Evaluate input candidates independently from this exact save point.
+    /// Results follow input order. At most `max_workers` private WASM heaps
+    /// are used. Each worker handles a chunk and rewinds between candidates.
+    ///
+    /// Use 1 for sequential evaluation. For repeated tiny batches, reuse
+    /// a worker directly with [`SimulationWorker::restore`] to avoid spawning.
+    pub fn evaluate<T: Sync, R: Send>(
+        &self,
+        inputs: &[T],
+        max_workers: usize,
+        run: impl Fn(&mut SimulationWorker, &T) -> anyhow::Result<R> + Sync,
+    ) -> anyhow::Result<Vec<R>> {
+        if max_workers == 0 {
+            bail!("max_workers must be positive");
+        }
+        if inputs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let workers = max_workers.min(rayon::current_num_threads());
+        let chunks = inputs.par_chunks(inputs.len().div_ceil(workers));
+        let results: Vec<Vec<R>> = chunks
+            .map(|chunk| -> anyhow::Result<_> {
+                let mut worker = self.spawn()?;
+                let mut results = Vec::with_capacity(chunk.len());
+                for (i, input) in chunk.iter().enumerate() {
+                    if i != 0 {
+                        worker.restore(self)?;
+                    }
+                    results.push(run(&mut worker, input)?);
+                }
+                Ok(results)
+            })
+            .collect::<anyhow::Result<_>>()?;
+        Ok(results.into_iter().flatten().collect())
+    }
+
+    /// Size in bytes of the saved WASM heap, excluding Rust metadata.
+    pub fn heap_bytes(&self) -> usize {
+        self.physics.byte_len()
+    }
 }
 
 /// Drives one WASM physics instance for one or more cars on a single track.
@@ -63,6 +134,7 @@ pub struct SimulationWorker {
     state_buffer_ptr: i32,
     /// Prepared track data shared across all cars on this worker.
     prepared: PreparedTrack,
+    initialized: bool,
 }
 
 impl SimulationWorker {
@@ -89,6 +161,7 @@ impl SimulationWorker {
             cars: Vec::new(),
             state_buffer_ptr,
             prepared,
+            initialized: false,
         })
     }
 
@@ -104,6 +177,9 @@ impl SimulationWorker {
     ///
     /// [`new`]: Self::new
     pub fn init(&mut self) -> anyhow::Result<()> {
+        if self.initialized {
+            bail!("worker already initialized");
+        }
         let asset_data = assets();
 
         let verts_ptr = self
@@ -154,6 +230,36 @@ impl SimulationWorker {
             self.physics.free_wasm(part_verts_ptr)?;
         }
 
+        self.initialized = true;
+        Ok(())
+    }
+
+    /// Save the full simulation at a tick boundary. Requires the original
+    /// 0.6.2/0.6.3 module loaded via [`PolyTrackPhysics::from_file`] or
+    /// [`PolyTrackPhysics::from_bytes`], or a worker spawned from a snapshot.
+    pub fn snapshot(&mut self) -> anyhow::Result<SimulationSnapshot> {
+        if !self.initialized {
+            bail!("call init before snapshot");
+        }
+        Ok(SimulationSnapshot {
+            physics: self.physics.snapshot()?,
+            cars: self.cars.clone(),
+            state_buffer_ptr: self.state_buffer_ptr,
+            prepared: self.prepared.clone(),
+        })
+    }
+
+    /// Restore all cars, controls and the track from a snapshot of this
+    /// worker or a sibling spawned from the same compiled module.
+    /// This also rolls back any car creation or deletion since the save.
+    pub fn restore(&mut self, saved: &SimulationSnapshot) -> anyhow::Result<()> {
+        self.physics.restore(&saved.physics)?;
+        // If the heap grew, restore had to replace the instance and handles.
+        self.exports = self.physics.exports();
+        self.cars.clone_from(&saved.cars);
+        self.state_buffer_ptr = saved.state_buffer_ptr;
+        self.prepared = saved.prepared.clone();
+        self.initialized = true;
         Ok(())
     }
 
@@ -164,6 +270,9 @@ impl SimulationWorker {
     /// Output is read from the same shared buffer as the official worker and
     /// deserialised before the next update can overwrite it.
     pub fn create_car(&mut self, car_id: u32) -> anyhow::Result<()> {
+        if !self.initialized {
+            bail!("call init before create_car");
+        }
         let idx = self.car_index(car_id)?;
         if matches!(self.cars.get(idx), Some(Some(_))) {
             bail!("car {car_id} already exists");
@@ -183,44 +292,22 @@ impl SimulationWorker {
 
     /// Remove a car from the simulation and free its WASM-side resources.
     pub fn delete_car(&mut self, car_id: u32) -> anyhow::Result<()> {
+        self.car_mut(car_id)?;
         self.physics
             .call(&self.exports.delete_car_model, car_id as i32)?;
-        if let Some(slot) = self.cars.get_mut(car_id as usize) {
-            slot.take();
-        }
+        self.cars[car_id as usize] = None;
         Ok(())
     }
 
-    /// Respawn `car_id` at the track's start position without touching its
-    /// WASM-heap state buffer.
-    ///
-    /// Equivalent to `delete_car` followed by `create_car`, but skips the
-    /// `malloc`/`free` round-trip through the WASM allocator by reusing the
-    /// buffer the car already has. Prefer this for reset-heavy workloads
-    /// (brute-force search, TAS tooling) that repeatedly restart a car from
-    /// scratch.
+    /// Delete and recreate one car, resetting its controls. This uses
+    /// the browser's normal allocation order. To replay a whole worker
+    /// from an identical starting state, use [`Self::restore`].
     pub fn reset_car(&mut self, car_id: u32) -> anyhow::Result<()> {
-        if !matches!(self.cars.get(car_id as usize), Some(Some(_))) {
-            bail!("car {car_id} not found");
-        }
-
-        self.physics
-            .call(&self.exports.delete_car_model, car_id as i32)?;
-        self.spawn_car_model(car_id)
-            .with_context(|| format!("respawn car model for car {car_id}"))?;
-
-        // Controls reset to defaults, matching a from-scratch `create_car`.
-        if let Some(Some(car)) = self.cars.get_mut(car_id as usize) {
-            car.controls = PlayerController::default();
-        }
-        Ok(())
+        self.delete_car(car_id)?;
+        self.create_car(car_id)
     }
 
-    /// Call the WASM `create_car_model` export for `car_id` at the track's
-    /// start position. Shared by [`create_car`] and [`reset_car`].
-    ///
-    /// [`create_car`]: Self::create_car
-    /// [`reset_car`]: Self::reset_car
+    /// Call the WASM `create_car_model` export at the track's start position.
     fn spawn_car_model(&mut self, car_id: u32) -> anyhow::Result<()> {
         // Match simulation_worker.bundle.js exactly: mountain and track are
         // allocated immediately before createCarModel and freed immediately
@@ -228,25 +315,28 @@ impl SimulationWorker {
         // keyed containers, so persistent buffers are not equivalent here.
         let mountain_ptr = self
             .physics
-            .alloc_bytes(cast_slice(&self.prepared.mountain.vertices))
+            .alloc_bytes(cast_slice(&self.prepared.data.mountain.vertices))
             .context("allocate mountain vertex buffer")?;
-        let track_ptr = self
-            .physics
-            .alloc_bytes(&self.prepared.track_bytes)
-            .context("allocate track data")?;
+        let track_ptr = match self.physics.alloc_bytes(&self.prepared.data.track_bytes) {
+            Ok(ptr) => ptr,
+            Err(err) => {
+                let _ = self.physics.free_wasm(mountain_ptr);
+                return Err(err).context("allocate track data");
+            }
+        };
 
-        let s = &self.prepared.start;
+        let s = &self.prepared.data.start;
         let result = self.physics.call(
             &self.exports.create_car_model,
             (
                 car_id as i32,
                 mountain_ptr,
-                self.prepared.mountain.vertices.len() as i32,
-                self.prepared.mountain.offset[0],
-                self.prepared.mountain.offset[1],
-                self.prepared.mountain.offset[2],
+                self.prepared.data.mountain.vertices.len() as i32,
+                self.prepared.data.mountain.offset[0],
+                self.prepared.data.mountain.offset[1],
+                self.prepared.data.mountain.offset[2],
                 track_ptr,
-                (self.prepared.track_bytes.len() / 19) as i32,
+                (self.prepared.data.track_bytes.len() / 19) as i32,
                 s.position[0],
                 s.position[1],
                 s.position[2],
@@ -295,8 +385,18 @@ impl SimulationWorker {
     /// The result is deserialised from the official worker's shared buffer
     /// before a later car update can overwrite it.
     pub fn update_car(&mut self, car_id: u32) -> anyhow::Result<CarState> {
-        self.advance_car(car_id)?;
+        self.advance_car(car_id, 1)
+    }
 
+    /// Hold the current inputs for exactly `ticks` physics steps and
+    /// decode only the final state. Every WASM step still executes, even
+    /// past the finish. Use [`Self::update_car`] for intermediate events.
+    /// Returns an error without stepping if `ticks` is zero.
+    pub fn advance_car(&mut self, car_id: u32, ticks: u32) -> anyhow::Result<CarState> {
+        if ticks == 0 {
+            bail!("ticks must be positive");
+        }
+        self.step(car_id, ticks)?;
         let raw = self
             .physics
             .wasm_slice(self.state_buffer_ptr, 227)
@@ -304,9 +404,9 @@ impl SimulationWorker {
 
         CarState::deserialize(
             &raw[4..],
-            self.prepared.max_checkpoint,
-            &self.prepared.checkpoint_positions,
-            &self.prepared.finish_positions,
+            self.prepared.data.max_checkpoint,
+            &self.prepared.data.checkpoint_positions,
+            &self.prepared.data.finish_positions,
         )
         .context("deserialize car state")
     }
@@ -318,7 +418,7 @@ impl SimulationWorker {
     /// worker and for byte-exact replay validation. Prefer [`Self::update_car`] when
     /// the parsed [`CarState`] is sufficient.
     pub fn update_car_raw(&mut self, car_id: u32) -> anyhow::Result<[u8; 227]> {
-        self.advance_car(car_id)?;
+        self.step(car_id, 1)?;
         let raw = self
             .physics
             .wasm_slice(self.state_buffer_ptr, 227)
@@ -326,31 +426,20 @@ impl SimulationWorker {
         Ok(raw.try_into().expect("slice length is fixed at 227 bytes"))
     }
 
-    /// Invoke the WASM update export using the controls currently stored for a car.
-    fn advance_car(&mut self, car_id: u32) -> anyhow::Result<()> {
-        let (up, right, down, left, reset) = {
-            let c = self.car_mut(car_id)?;
-            (
-                c.controls.up as i32,
-                c.controls.right as i32,
-                c.controls.down as i32,
-                c.controls.left as i32,
-                c.controls.reset as i32,
-            )
-        };
-
-        self.physics.call(
-            &self.exports.update_car_model,
-            (
-                car_id as i32,
-                up,
-                right,
-                down,
-                left,
-                reset,
-                self.state_buffer_ptr,
-            ),
-        )?;
+    fn step(&mut self, car_id: u32, ticks: u32) -> anyhow::Result<()> {
+        let c = self.car_mut(car_id)?.controls;
+        let args = (
+            car_id as i32,
+            c.up as i32,
+            c.right as i32,
+            c.down as i32,
+            c.left as i32,
+            c.reset as i32,
+            self.state_buffer_ptr,
+        );
+        for _ in 0..ticks {
+            self.physics.call(&self.exports.update_car_model, args)?;
+        }
         Ok(())
     }
 

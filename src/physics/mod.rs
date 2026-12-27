@@ -5,14 +5,14 @@
 //!
 //! # Quick start
 //!
-//! ```rust
+//! ```no_run
 //! use polysim::physics::{PolyTrackPhysics, create_engine};
 //!
 //! let engine = create_engine();
 //! let (mut physics, module) = PolyTrackPhysics::from_file(&engine, "physics.wasm")?;
 //! // For additional workers, reuse the compiled module:
 //! let physics2 = PolyTrackPhysics::from_module(&engine, &module)?;
-//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! # Ok::<(), anyhow::Error>(())
 //! ```
 
 mod engine;
@@ -29,3 +29,5 @@ pub use exports::{
 };
 pub use host::HostState;
 pub use instance::{PhysicsLinker, PolyTrackPhysics, create_linker};
+
+pub(crate) use instance::PhysicsSnapshot;

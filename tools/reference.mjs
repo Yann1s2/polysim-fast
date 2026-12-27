@@ -1,0 +1,138 @@
+// Run from the repository root with Node 22+ and trusted PolyTrack 0.6.3 files:
+// node tools/reference.mjs /path/to/0.6.3 [output-directory]
+// The files stay local. No server, browser, or npm packages are needed.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import vm from 'node:vm';
+
+const [, , directory, output = 'target/reference'] = process.argv;
+assert(directory, 'Supply the path to the 0.6.3 game files');
+const sha256 = data => createHash('sha256').update(data).digest('hex');
+
+// These module IDs and message types are specific to this version.
+function gameFile(name, hash) {
+    const bytes = readFileSync(join(directory, name));
+    assert.equal(sha256(bytes), hash, `Unexpected 0.6.3 file: ${name}`);
+    return bytes;
+}
+
+const main = gameFile('main.bundle.js', '636529e938040fa39d7f71edc8693d27276886dbfb42204bb7b7c03256e15cef').toString();
+const worker = gameFile('simulation_worker.bundle.js', 'f9b0d88dd006e75d3dce7306487ed1db7f21ac252263d77fed50b10cbf5a90f2').toString();
+const glue = gameFile('lib/polytrack_physics.js', '42815d83ab6929d7eafd7e98835905f40e147e031fc5f87dfb90c35f002df54a').toString();
+const wasm = gameFile('polytrack_physics.wasm', 'd4ef02676973d41afc34b23b5248f6950b35dc4cc7e3047e3a9c6bd88e4c180e');
+const code = readFileSync('examples/summer1.txt', 'utf8').trim();
+
+// Supply the collision catalogue shipped with PolySim, in its original order.
+function loadAssets() {
+    const bytes = readFileSync('simulation_assets.bin');
+    let p = 0;
+    const u32 = () => { const n = bytes.readUInt32LE(p); p += 4; return n; };
+    const f32 = () => { const n = bytes.readFloatLE(p); p += 4; return n; };
+    const vec = () => [f32(), f32(), f32()];
+    const vertices = () => Float32Array.from({ length: u32() }, f32);
+    const carCollisionShapeVertices = vertices();
+    const carMassOffset = f32();
+    const trackParts = Array.from({ length: u32() }, () => ({
+        id: u32(),
+        vertices: vertices(),
+        detector: bytes[p++] ? { type: u32() | 0, center: vec(), size: vec() } : null,
+        startOffset: bytes[p++] ? vec() : null,
+    }));
+    assert.equal(p, bytes.length);
+    return { carCollisionShapeVertices, carMassOffset, trackParts };
+}
+
+const assets = loadAssets();
+const env = { console, atob, btoa, URL, TextDecoder, TextEncoder };
+
+// Stop the main bundle after its module loader, before it starts the GUI.
+// The main bundle and the worker use the same deterministic Math routines.
+function createCar(math) {
+    const context = vm.createContext({ ...env, Math: math });
+    context.self = context;
+    const stop = main.lastIndexOf(',(()=>{', main.indexOf('i.g.importScripts'));
+    assert(stop > 0);
+    const load = vm.runInContext(main.slice(0, stop) + ';return i})()', context);
+    const track = load(9117).A.fromExportString(code).trackData;
+    const terrain = load(6421).A.createMountainVertices(track.getBounds());
+    return {
+        trackData: track.toSaveString(),
+        mountainVertices: terrain.vertices,
+        mountainOffset: terrain.offset,
+        carRecording: null,
+    };
+}
+
+function save(name, data) {
+    writeFileSync(join(output, name + '.bin'), data);
+    console.log(sha256(data), name, data.length, 'bytes');
+}
+
+async function simulate(name, frames) {
+    let now = 0;
+    let tick;
+    const states = [];
+    const context = vm.createContext({
+        ...env, location: new URL('file:///simulation_worker.bundle.js'),
+        addEventListener() {}, onmessage: null,
+        performance: { now: () => now },
+        setInterval(fn) { tick = fn; },
+        postMessage(msg) { states.push(...msg.carStateBuffers); },
+        importScripts(path) {
+            assert.equal(path, 'lib/polytrack_physics.js');
+            const factory = vm.runInContext(glue + ';PolyTrackPhysics', context);
+            context.PolyTrackPhysics = () => factory({ wasmBinary: wasm });
+        },
+    });
+    context.self = context;
+    vm.runInContext(worker, context);
+    const startup = context.onmessage;
+    for (let i = 0; i < 5000 && context.onmessage === startup; i++) {
+        await new Promise(resolve => setTimeout(resolve, 1));
+    }
+    assert.notEqual(context.onmessage, startup, 'Worker startup timed out');
+
+    const send = (messageType, fields) => context.onmessage({ data: { messageType, carId: 0, ...fields } });
+    send(0, { version: '0.6.3', isRealtime: true, ...assets });
+    const car = createCar(context.Math);
+    if (name === 'forward') save('mountain', Buffer.from(Float32Array.from(car.mountainVertices).buffer));
+    const spawn = (carId = 0) => {
+        send(3, { ...car, carId });
+        send(5, { carId, targetSimulationTimeFrames: null });
+    };
+    spawn();
+    const mixed = name === 'mixed';
+    const multi = name === 'multi';
+    if (multi) {
+        spawn(7);
+        send(6, { carId: 7, up: true, right: true, down: false, left: false, reset: false });
+    }
+    for (let i = 0; i < frames; i++) {
+        if (mixed && i === 6500) {
+            send(4);
+            spawn();
+        }
+        send(6, {
+            up: !mixed || i < 3900 || i >= 4500,
+            right: mixed && i >= 1200 && i < 1600,
+            down: mixed && i >= 3900 && i < 4500,
+            left: mixed && i >= 2500 && i < 3300,
+            reset: mixed && i === 5100,
+        });
+        // The worker steps while elapsed time is strictly greater than 1 ms.
+        now = i + 1.5;
+        tick();
+        assert.equal(states.length, (i + 1) * (multi ? 2 : 1));
+    }
+    const bytes = Buffer.concat(states.map(state => new Uint8Array(state)));
+    assert.equal(bytes.length, states.length * 227);
+    save(name, bytes);
+}
+
+mkdirSync(output, { recursive: true });
+await simulate('forward', 1_000);
+await simulate('mixed', 10_000);
+await simulate('long', 14_500);
+await simulate('multi', 3_000);

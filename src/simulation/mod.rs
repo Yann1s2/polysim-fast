@@ -5,7 +5,7 @@
 //!
 //! # Typical usage
 //!
-//! ```rust
+//! ```no_run
 //! use polysim::{
 //!     physics::{PolyTrackPhysics, create_engine},
 //!     simulation::{PlayerController, PreparedTrack, SimulationWorker},
@@ -26,7 +26,7 @@
 //!
 //! // 4. Spawn a car and run the simulation loop.
 //! worker.create_car(0)?;
-//! loop {
+//! for _ in 0..5000 {
 //!     worker.set_car_controls(
 //!         0,
 //!         PlayerController {
@@ -39,7 +39,7 @@
 //!         break;
 //!     }
 //! }
-//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! # Ok::<(), anyhow::Error>(())
 //! ```
 
 mod car_state;
@@ -51,4 +51,4 @@ mod worker;
 pub use car_state::{CarState, CollisionImpulses, WheelContact};
 pub use prepared::PreparedTrack;
 pub use types::{PlayerController, StartTransform};
-pub use worker::SimulationWorker;
+pub use worker::{SimulationSnapshot, SimulationWorker};

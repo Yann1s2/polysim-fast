@@ -23,6 +23,9 @@ target
 
 .ruff_cache/
 
-physics.wasm
+*.wasm
+main.*undle.js
+simulation_worker.bundle.js
+polytrack_physics.js
 simulation_assets.json
 

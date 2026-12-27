@@ -2,15 +2,8 @@
 
 use wasmtime::{Config, Engine, OptLevel, WasmBacktraceDetails};
 
-/// Creates a [`wasmtime::Engine`] configured for maximum physics throughput.
-///
-/// Settings applied:
-/// - **Cranelift `Speed` optimisation level** - maximises JIT quality at the
-///   cost of slightly longer first-compile time (acceptable; modules are
-///   compiled once and reused).
-/// - **Wasm backtrace details disabled.** Traps are already surfaced as
-///   [`PhysicsError`](super::error::PhysicsError) with our own context, so we
-///   don't need Wasmtime's own backtrace bookkeeping on every call boundary.
+/// Construct a Wasmtime engine for repeated simulations. Cranelift optimizes
+/// for speed and the engine skips source-level WASM backtrace details.
 ///
 /// # Panics
 /// Panics if wasmtime cannot initialise with the given config, which should
@@ -18,6 +11,9 @@ use wasmtime::{Config, Engine, OptLevel, WasmBacktraceDetails};
 pub fn create_engine() -> Engine {
     let mut config = Config::new();
     config.cranelift_opt_level(OptLevel::Speed);
+    // Physics uses a small, fixed virtual dispatch table. Populate it once
+    // during instantiation to remove lazy initialization checks in hot calls.
+    config.table_lazy_init(false);
     config.wasm_backtrace_details(WasmBacktraceDetails::Disable);
     Engine::new(&config).unwrap()
 }

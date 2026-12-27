@@ -2,9 +2,10 @@
 name = "polysim"
 version = "1.0.1"
 edition = "2024"
-description = "Headless PolyTrack physics simulation: deterministic multi-car WASM engine wrapper"
+rust-version = "1.94"
+description = "Headless PolyTrack simulation in Rust with reusable snapshots and parallel input search"
 license = "Apache-2.0"
-repository = "https://github.com/SpideyZac/polysim"
+repository = "https://github.com/Yann1s2/polysim-fast"
 readme = "README.md"
 keywords = ["polytrack", "simulation", "physics", "wasm", "gamedev"]
 categories = ["game-development", "simulation", "wasm"]
@@ -22,8 +23,12 @@ harness = false
 anyhow = "1.0.104"
 bytemuck = "1.25.2"
 polytrack-codes = "0.3"
+rayon = "1.12"
+sha2 = "0.10.9"
 thiserror = "2.0.19"
-wasmtime = "47.0.3"
+wasmtime = { version = "47.0.3", default-features = false, features = [
+    "anyhow", "cranelift", "parallel-compilation", "runtime", "wat",
+] }
 
 [profile.release]
 lto = true

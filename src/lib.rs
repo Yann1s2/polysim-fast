@@ -22,7 +22,7 @@
 //!
 //! # Quick start
 //!
-//! ```rust
+//! ```no_run
 //! use polysim::{
 //!     physics::{PolyTrackPhysics, create_engine},
 //!     simulation::{PlayerController, PreparedTrack, SimulationWorker},
@@ -33,7 +33,8 @@
 //! let (physics, module) = PolyTrackPhysics::from_file(&engine, "physics.wasm")?;
 //!
 //! // 2. Decode static track data - also done once per track.
-//! let prepared = PreparedTrack::from_export_string("PolyTrack24...")?;
+//! let code = std::fs::read_to_string("examples/summer1.txt")?;
+//! let prepared = PreparedTrack::from_export_string(code.trim())?;
 //!
 //! // 3. Create a worker, initialise it, and spawn a car.
 //! let mut worker = SimulationWorker::new(physics, prepared)?;
@@ -41,7 +42,7 @@
 //! worker.create_car(0)?;
 //!
 //! // 4. Step the simulation.
-//! loop {
+//! for _ in 0..5000 {
 //!     worker.set_car_controls(
 //!         0,
 //!         PlayerController {
@@ -57,7 +58,7 @@
 //!
 //! // 5. Spawn more workers cheaply from the compiled module.
 //! let physics2 = PolyTrackPhysics::from_module(&engine, &module)?;
-//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! # Ok::<(), anyhow::Error>(())
 //! ```
 //!
 //! # Multiple simultaneous cars
@@ -66,11 +67,12 @@
 //! browser worker's shared output buffer and deserialises each result before
 //! the next update can overwrite it:
 //!
-//! ```rust
+//! ```no_run
 //! # use polysim::{physics::{PolyTrackPhysics, create_engine}, simulation::{PlayerController, PreparedTrack, SimulationWorker}};
 //! # let engine = create_engine();
 //! # let (physics, _) = PolyTrackPhysics::from_file(&engine, "physics.wasm")?;
-//! # let prepared = PreparedTrack::from_export_string("PolyTrack24...")?;
+//! # let code = std::fs::read_to_string("examples/summer1.txt")?;
+//! # let prepared = PreparedTrack::from_export_string(code.trim())?;
 //! # let mut worker = SimulationWorker::new(physics, prepared)?;
 //! # worker.init()?;
 //! worker.create_car(0)?;
@@ -84,7 +86,7 @@
 //! let state0 = worker.update_car(0)?;
 //! let state1 = worker.update_car(1)?;
 //! let state2 = worker.update_car(2)?;
-//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! # Ok::<(), anyhow::Error>(())
 //! ```
 //!
 //! # Multiple parallel workers
@@ -94,7 +96,7 @@
 //! [`PolyTrackPhysics::from_module`](physics::PolyTrackPhysics::from_module).
 //! Each worker owns its own WASM heap - no locking required between workers:
 //!
-//! ```rust
+//! ```no_run
 //! # use polysim::physics::{PolyTrackPhysics, create_engine};
 //! # use wasmtime::Module;
 //! let engine = create_engine();
@@ -103,7 +105,7 @@
 //! // Each thread gets its own physics instance from the shared module.
 //! let worker_a = PolyTrackPhysics::from_module(&engine, &module)?;
 //! let worker_b = PolyTrackPhysics::from_module(&engine, &module)?;
-//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! # Ok::<(), anyhow::Error>(())
 //! ```
 
 pub mod data_reader;
