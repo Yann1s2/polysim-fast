@@ -3,10 +3,10 @@
 //! # Native Rust
 //!
 //! The default `native` feature uses the original 0.6.2/0.6.3 physics file at build time.
-//! The build script checks `POLYSIM_WASM` first and otherwise uses `physics.wasm`
-//! in the crate directory. Use an absolute path for `POLYSIM_WASM` when depending
-//! on PolySim from another project. The resulting binary runs without loading
-//! the file again.
+//! The build script fetches the pinned module into Cargo’s build directory once
+//! if no local module or pretranslated source is available. To supply the module
+//! offline, use `physics.wasm` in the crate directory or set `POLYSIM_WASM` to its
+//! absolute path. The resulting binary runs without loading the file again.
 //!
 //! ```no_run
 //! # #[cfg(feature = "native")]

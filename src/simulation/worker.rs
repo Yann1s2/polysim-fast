@@ -457,7 +457,7 @@ impl SimulationWorker {
 fn collision_heaps_match_original() -> anyhow::Result<()> {
     use crate::physics::{NativePhysics, PolyTrackPhysics, create_engine};
     let engine = create_engine();
-    let (_, module) = PolyTrackPhysics::from_file(&engine, "physics.wasm")?;
+    let (_, module) = PolyTrackPhysics::from_file(&engine, env!("POLYSIM_BUILD_WASM"))?;
     for (name, code, ticks) in [
         (
             "summer",

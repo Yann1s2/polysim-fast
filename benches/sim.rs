@@ -6,7 +6,7 @@ use polysim::{
 
 // Summer 1
 const TRACK: &str = include_str!("../examples/summer1.txt");
-const WASM: &str = "physics.wasm";
+const WASM: &str = env!("POLYSIM_BUILD_WASM");
 
 fn make_worker() -> SimulationWorker {
     let engine = create_engine();

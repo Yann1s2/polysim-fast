@@ -29,15 +29,20 @@ name = "drive"
 required-features = ["native"]
 
 [[example]]
+name = "turns"
+required-features = ["native"]
+
+[[example]]
 name = "compare"
 required-features = ["native", "wasmtime-backend"]
 
 [features]
 default = ["native"]
-native = ["dep:wasmparser", "dep:sha2"]
+native = ["dep:wasmparser", "dep:sha2", "dep:ureq"]
 wasmtime-backend = ["dep:wasmtime", "dep:sha2"]
 
 [build-dependencies]
+ureq = { version = "3.5", optional = true, default-features = false, features = ["rustls"] }
 wasmparser = { version = "0.252", optional = true, default-features = false, features = ["std"] }
 sha2 = { version = "0.10.9", optional = true }
 

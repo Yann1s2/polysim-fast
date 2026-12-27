@@ -15,16 +15,17 @@ A single [PolyTrack](https://kodub.itch.io/polytrack) run uses one CPU thread. T
 
 ## First drive
 
-Install [Rust 1.94 or newer](https://rustup.rs/). Clone the repository and save the [PolyTrack 0.6.3 physics module](https://app-polytrack.kodub.com/0.6.3/polytrack_physics.wasm) in the project root.
+**In your browser**, [open a GitHub Codespace](https://codespaces.new/Yann1s2/polysim-fast). The [dev container](.devcontainer/devcontainer.json) includes Rust and builds the first example during setup. In its terminal, run `cargo run --locked --release --example drive`.
+
+**On your computer**, use [Rust 1.94 or newer](https://rustup.rs/) and Git.
 
 ```sh
 git clone https://github.com/Yann1s2/polysim-fast.git
 cd polysim-fast
-curl -fL https://app-polytrack.kodub.com/0.6.3/polytrack_physics.wasm -o physics.wasm
 cargo run --locked --release --example drive
 ```
 
-The first build checks the module’s SHA-256 and translates it to Rust locally. The compiled example runs on its own, without a WebAssembly runtime or separate game files.
+The tracks and collision data are in the repository. Cargo installs the Rust dependencies. The first native build automatically fetches the [396 KB physics module from Kodub](https://app-polytrack.kodub.com/0.6.3/polytrack_physics.wasm), verifies its SHA-256 and translates it to Rust. The compiled example runs offline. See [build options](docs/performance.md#save-the-translation) for caching and offline builds.
 
 The [Winter Sprint driver](examples/drive.rs) holds the throttle through two checkpoints and reads the state after every tick. The car crosses the line at **216.8 km/h** on tick **3,623**. That’s 3.623 seconds of driving. The wall time in your terminal measures how long your machine took to simulate it.
 
@@ -46,15 +47,11 @@ This [ten-second test drive](tests/physics.rs) records 10,000 updates. The input
 
 ## Compare two turns in Rust
 
-In a new Cargo project, add these dependencies to `Cargo.toml`. Set `POLYSIM_WASM` to the **absolute path** of the downloaded module in your build environment.
+Run the [two-turn comparison](examples/turns.rs) with the bundled Summer 1 track.
 
-```toml
-[dependencies]
-anyhow = "1"
-polysim = { git = "https://github.com/Yann1s2/polysim-fast.git" }
+```sh
+cargo run --locked --release --example turns
 ```
-
-Save the [Summer 1 export](examples/summer1.txt) as `track.txt` beside `Cargo.toml`. Put the following in `src/main.rs` and run `cargo run --release` from the project root.
 
 ```rust
 use polysim::{
@@ -63,13 +60,16 @@ use polysim::{
 };
 
 fn main() -> anyhow::Result<()> {
-    let code = std::fs::read_to_string("track.txt")?;
+    let code = include_str!("summer1.txt");
     let track = PreparedTrack::from_export_string(code.trim())?;
     let mut sim = SimulationWorker::new(NativePhysics::new()?, track)?;
     sim.init()?;
     sim.create_car(0)?;
 
-    let gas = PlayerController { up: true, ..Default::default() };
+    let gas = PlayerController {
+        up: true,
+        ..Default::default()
+    };
     let turn = PlayerController { right: true, ..gas };
     sim.set_car_controls(0, gas)?;
     sim.advance_car(0, 1_000)?;
@@ -114,6 +114,18 @@ Each saved heap and each live worker uses about **22.3 MiB** for one car on Summ
 | Rewind every car and its inputs | `snapshot` and `restore` |
 | Compare independent runs | `evaluate` on a saved snapshot |
 
+### Use PolySim in another project
+
+Add PolySim to your `Cargo.toml`. Cargo handles the same setup when you use the library as a dependency.
+
+```toml
+[dependencies]
+anyhow = "1"
+polysim = { git = "https://github.com/Yann1s2/polysim-fast.git" }
+```
+
+To drive your own track, replace `include_str!("summer1.txt")` in the example with your PolyTrack export string or `std::fs::read_to_string("track.txt")?`.
+
 ## Speed and accuracy
 
 On an Apple M2, the collision changes reduced median CPU time by about **24% on Winter Sprint** and **20% during sustained barrier contact on Summer 1** compared with the [previous native build](https://github.com/Yann1s2/polysim-fast/commit/8f22080). The [single-car benchmarks](docs/performance.md#benchmark-a-single-car) report elapsed time and CPU time separately, with [raw measurements](docs/single-car.json) for all seven drives.
@@ -122,4 +134,4 @@ Across five tracks, all **227 bytes per update** matched the original 0.6.3 work
 
 ## Credits and license
 
-PolySim builds on [SpideyZac’s original project](https://github.com/SpideyZac/polysim). The Rust code is available under the [Apache License 2.0](LICENSE). The original physics module and its generated translation stay on your machine.
+PolySim is an unofficial project based on [SpideyZac’s original work](https://github.com/SpideyZac/polysim). [PolyTrack](https://www.crazygames.com/game/polytrack) is by [Kodub](https://www.kodub.com/). The Rust code is available under the [Apache License 2.0](LICENSE). The original physics module and its generated translation stay on your machine.

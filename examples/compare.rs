@@ -92,7 +92,7 @@ fn main() -> Result<()> {
     };
     let track = PreparedTrack::from_export_string(include_str!("summer1.txt").trim())?;
     let engine = create_engine();
-    let (physics, module) = PolyTrackPhysics::from_file(&engine, "physics.wasm")?;
+    let (physics, module) = PolyTrackPhysics::from_file(&engine, env!("POLYSIM_BUILD_WASM"))?;
     let mut wasm = worker(physics, track.clone())?;
     let mut native = worker(PolyTrackPhysics::native()?, track)?;
     let throttle = PlayerController {

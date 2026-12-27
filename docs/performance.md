@@ -63,7 +63,11 @@ Apple M2, macOS arm64, Rust 1.97.1, Wasmtime 47.0.3. Three independent runs each
 
 ## Save the translation
 
-The default build reads `physics.wasm` from the repository root. For a dependency, set `POLYSIM_WASM` to an absolute path. On macOS or Linux you can save the generated Rust source from a clean build for future offline builds.
+The first native build downloads the [pinned 0.6.3 physics module](https://app-polytrack.kodub.com/0.6.3/polytrack_physics.wasm) from Kodub over HTTPS unless you supply a local input. The build script checks the [SHA-256](#replay-checks) before caching the module in Cargo’s build output directory (`OUT_DIR`). A different build profile, a new target directory or `cargo clean` can trigger another download. The native executable runs without the module.
+
+For an offline build, cache the Rust dependencies first. Put `physics.wasm` in the crate root or set `POLYSIM_WASM` to an absolute path, including when you use PolySim as a dependency. Set `CARGO_NET_OFFLINE=true` to prevent the build script from fetching a missing module.
+
+On macOS or Linux you can also save the generated Rust source from a clean build for future offline builds.
 
 ```sh
 cargo build --locked --release
@@ -135,7 +139,7 @@ POLYSIM_REFERENCE_DIR="$PWD/target/reference" cargo test --locked --release --te
 
 Omit both `--stress` and `-- --include-ignored` for the shorter suite. The longer run writes roughly 259 MB of local traces. A mismatch reports the first differing update and byte offset. Agreement on these traces covers the tested inputs, tracks, build and hardware. Other inputs or architectures require separate validation.
 
-The [heap test](../src/simulation/worker.rs) checks the complete linear memory against the original WASM at three points per course and once more after restoring and replaying from tick 100. The full heap matched at all 20 comparisons. The separate `compare --check` run matched 45,123 raw updates across four drives. These checks require `physics.wasm` in the repository root.
+The [heap test](../src/simulation/worker.rs) checks the complete linear memory against the original WASM at three points per course and once more after restoring and replaying from tick 100. The full heap matched at all 20 comparisons. The separate `compare --check` run matched 45,123 raw updates across four drives. With both backends enabled, these checks reuse the module selected by the native build. If you build from pretranslated Rust alone, supply the module too for this comparison.
 
 ```sh
 cargo test --locked --all-features --lib collision_heaps_match_original -- --ignored
@@ -143,7 +147,7 @@ cargo test --locked --all-features --lib collision_heaps_match_original -- --ign
 
 ### Wasmtime compatibility
 
-The optional `wasmtime-backend` preserves the original runtime-loading API. Use `default-features = false, features = ["wasmtime-backend"]` to build without any game files. Running its simulation tests requires `physics.wasm` in the repository root.
+The optional `wasmtime-backend` preserves the original runtime-loading API. Use `default-features = false, features = ["wasmtime-backend"]` to build without any game files. A Wasmtime-only build skips the automatic download. Supply `physics.wasm` in the repository root or set `POLYSIM_WASM` when running its simulation tests.
 
 ```sh
 cargo test --locked --profile measure --no-default-features --features wasmtime-backend

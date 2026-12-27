@@ -11,8 +11,10 @@ fn main() -> anyhow::Result<()> {
     #[cfg(feature = "native")]
     let physics = PolyTrackPhysics::native()?;
     #[cfg(not(feature = "native"))]
-    let (physics, _) =
-        PolyTrackPhysics::from_file(&polysim::physics::create_engine(), "physics.wasm")?;
+    let (physics, _) = PolyTrackPhysics::from_file(
+        &polysim::physics::create_engine(),
+        env!("POLYSIM_BUILD_WASM"),
+    )?;
     let track = PreparedTrack::from_export_string(include_str!("summer1.txt").trim())?;
     let mut sim = SimulationWorker::new(physics, track)?;
     sim.init()?;

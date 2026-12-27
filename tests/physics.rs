@@ -1,4 +1,4 @@
-//! Run with `cargo test --features native --test physics` after supplying physics.wasm.
+//! Run with `cargo test --locked --test physics` using the default native backend.
 //! Reference streams are generated with the 0.6.3 JavaScript worker. Keep only
 //! digests in the repository so no game binaries are distributed with the tests.
 
@@ -19,8 +19,10 @@ fn on_track(code: &str) -> anyhow::Result<SimulationWorker> {
     #[cfg(feature = "native")]
     let physics = PolyTrackPhysics::native()?;
     #[cfg(not(feature = "native"))]
-    let (physics, _) =
-        PolyTrackPhysics::from_file(&polysim::physics::create_engine(), "physics.wasm")?;
+    let (physics, _) = PolyTrackPhysics::from_file(
+        &polysim::physics::create_engine(),
+        env!("POLYSIM_BUILD_WASM"),
+    )?;
     let track = PreparedTrack::from_export_string(code.trim())?;
     let mut w = SimulationWorker::new(physics, track)?;
     assert!(w.create_car(0).is_err());
@@ -132,7 +134,7 @@ fn replay_after_collisions_restores_all_cars_and_controls() -> anyhow::Result<()
 fn snapshots_require_verified_module() -> anyhow::Result<()> {
     let mut w = worker()?;
     let point = w.snapshot()?;
-    let mut bytes = std::fs::read("physics.wasm")?;
+    let mut bytes = std::fs::read(env!("POLYSIM_BUILD_WASM"))?;
     // An otherwise valid module with an extra empty custom section.
     bytes.extend_from_slice(&[0, 1, 0]);
     let (other, _) = PolyTrackPhysics::from_bytes(&polysim::physics::create_engine(), &bytes)?;

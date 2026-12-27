@@ -187,7 +187,8 @@ impl PhysicsBackend {
 #[test]
 #[ignore = "requires the original physics.wasm"]
 fn snapshots_cannot_cross_backends() -> Result<()> {
-    let (physics, _) = PolyTrackPhysics::from_file(&super::create_engine(), "physics.wasm")?;
+    let (physics, _) =
+        PolyTrackPhysics::from_file(&super::create_engine(), env!("POLYSIM_BUILD_WASM"))?;
     let mut wasm = PhysicsBackend::from(physics);
     let mut native = PhysicsBackend::from(PolyTrackPhysics::native()?);
     let wasm_snapshot = wasm.snapshot()?;
