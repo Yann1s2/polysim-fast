@@ -29,3 +29,5 @@ simulation_worker.bundle.js
 polytrack_physics.js
 simulation_assets.json
 
+# Generated locally from the supplied physics module
+/native/physics.rs

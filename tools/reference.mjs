@@ -22,7 +22,9 @@ const main = gameFile('main.bundle.js', '636529e938040fa39d7f71edc8693d27276886d
 const worker = gameFile('simulation_worker.bundle.js', 'f9b0d88dd006e75d3dce7306487ed1db7f21ac252263d77fed50b10cbf5a90f2').toString();
 const glue = gameFile('lib/polytrack_physics.js', '42815d83ab6929d7eafd7e98835905f40e147e031fc5f87dfb90c35f002df54a').toString();
 const wasm = gameFile('polytrack_physics.wasm', 'd4ef02676973d41afc34b23b5248f6950b35dc4cc7e3047e3a9c6bd88e4c180e');
-const code = readFileSync('examples/summer1.txt', 'utf8').trim();
+const summer = readFileSync('examples/summer1.txt', 'utf8').trim();
+const sprint = readFileSync('examples/winter-sprint.txt', 'utf8').trim();
+const desert = readFileSync('examples/desert-ridge.txt', 'utf8').trim();
 
 // Supply the collision catalogue shipped with PolySim, in its original order.
 function loadAssets() {
@@ -49,7 +51,7 @@ const env = { console, atob, btoa, URL, TextDecoder, TextEncoder };
 
 // Stop the main bundle after its module loader, before it starts the GUI.
 // The main bundle and the worker use the same deterministic Math routines.
-function createCar(math) {
+function createCar(math, code) {
     const context = vm.createContext({ ...env, Math: math });
     context.self = context;
     const stop = main.lastIndexOf(',(()=>{', main.indexOf('i.g.importScripts'));
@@ -70,7 +72,25 @@ function save(name, data) {
     console.log(sha256(data), name, data.length, 'bytes');
 }
 
-async function simulate(name, frames) {
+// Reproducible 125 ms input holds, with a single-tick reset pulse.
+// Mirror the unsigned 32-bit arithmetic in tests/support/traces.rs.
+function seededControls() {
+    let bits = 0x05ee_da11;
+    return i => {
+        if (i % 125 === 0) bits = (Math.imul(bits, 1_664_525) + 1_013_904_223) >>> 0;
+        const pedal = bits >>> 29;
+        const steering = (bits >>> 26) & 7;
+        return {
+            up: pedal >= 2,
+            down: pedal === 1,
+            right: steering === 0,
+            left: steering === 1,
+            reset: i % 125 === 0 && ((bits >>> 20) & 63) === 0,
+        };
+    };
+}
+
+async function simulate(name, frames, code = summer) {
     let now = 0;
     let tick;
     const states = [];
@@ -96,13 +116,14 @@ async function simulate(name, frames) {
 
     const send = (messageType, fields) => context.onmessage({ data: { messageType, carId: 0, ...fields } });
     send(0, { version: '0.6.3', isRealtime: true, ...assets });
-    const car = createCar(context.Math);
+    const car = createCar(context.Math, code);
     if (name === 'forward') save('mountain', Buffer.from(Float32Array.from(car.mountainVertices).buffer));
     const spawn = (carId = 0) => {
         send(3, { ...car, carId });
         send(5, { carId, targetSimulationTimeFrames: null });
     };
     spawn();
+    const seeded = name === 'seeded' ? seededControls() : null;
     const mixed = name === 'mixed';
     const multi = name === 'multi';
     if (multi) {
@@ -114,12 +135,12 @@ async function simulate(name, frames) {
             send(4);
             spawn();
         }
-        send(6, {
+        send(6, seeded ? seeded(i) : {
             up: !mixed || i < 3900 || i >= 4500,
             right: mixed && i >= 1200 && i < 1600,
             down: mixed && i >= 3900 && i < 4500,
             left: mixed && i >= 2500 && i < 3300,
-            reset: mixed && i === 5100,
+            reset: (mixed && i === 5100) || (name === 'sprint' && i === 2300),
         });
         // The worker steps while elapsed time is strictly greater than 1 ms.
         now = i + 1.5;
@@ -136,3 +157,7 @@ await simulate('forward', 1_000);
 await simulate('mixed', 10_000);
 await simulate('long', 14_500);
 await simulate('multi', 3_000);
+await simulate('seeded', 75_000);
+await simulate('sprint', 7_000, sprint);
+await simulate('desert', 14_000, desert);
+await simulate('race', 3_623, sprint);

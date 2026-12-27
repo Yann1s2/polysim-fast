@@ -1,33 +1,77 @@
-//! WASM physics engine wrapper.
+//! Choose the physics engine for a [`SimulationWorker`](crate::simulation::SimulationWorker).
 //!
-//! This module provides a safe Rust interface over the PolyTrack physics WASM
-//! module compiled with Emscripten for wasm32.
+//! # Native Rust
 //!
-//! # Quick start
+//! The default `native` feature uses the original 0.6.2/0.6.3 physics file at build time.
+//! The build script checks `POLYSIM_WASM` first and otherwise uses `physics.wasm`
+//! in the crate directory. Use an absolute path for `POLYSIM_WASM` when depending
+//! on PolySim from another project. The resulting binary runs without loading
+//! the file again.
 //!
 //! ```no_run
+//! # #[cfg(feature = "native")]
+//! # {
+//! use polysim::physics::PolyTrackPhysics;
+//!
+//! let physics = PolyTrackPhysics::native()?;
+//! # }
+//! # Ok::<(), anyhow::Error>(())
+//! ```
+//!
+//! # Wasmtime
+//!
+//! With `wasmtime-backend`, compile the module once and reuse it for
+//! independent workers. Each instance owns its own memory.
+//!
+//! ```no_run
+//! # #[cfg(feature = "wasmtime-backend")]
+//! # {
 //! use polysim::physics::{PolyTrackPhysics, create_engine};
 //!
 //! let engine = create_engine();
-//! let (mut physics, module) = PolyTrackPhysics::from_file(&engine, "physics.wasm")?;
-//! // For additional workers, reuse the compiled module:
-//! let physics2 = PolyTrackPhysics::from_module(&engine, &module)?;
+//! let (first, module) = PolyTrackPhysics::from_file(&engine, "physics.wasm")?;
+//! let second = PolyTrackPhysics::from_module(&engine, &module)?;
+//! # }
 //! # Ok::<(), anyhow::Error>(())
 //! ```
+//!
+//! To [save a worker](crate::simulation::SimulationWorker::snapshot), use native
+//! physics or load the verified bytes through `from_file` or `from_bytes`.
+//! A precompiled Wasmtime module alone lacks the original bytes needed for
+//! verification. Use [`SimulationSnapshot::spawn`](crate::simulation::SimulationSnapshot::spawn)
+//! to start additional workers that can also take snapshots.
 
+#[cfg(feature = "wasmtime-backend")]
 mod engine;
 mod error;
 mod exports;
+#[cfg(feature = "wasmtime-backend")]
 mod host;
+#[cfg(feature = "wasmtime-backend")]
 mod instance;
 
+#[cfg(feature = "wasmtime-backend")]
 pub use engine::create_engine;
 pub use error::PhysicsError;
 pub use exports::{
-    AddTrackPartConfigArgs, CreateCarModelArgs, Exports, InitCarCollisionShapeArgs,
-    UpdateCarModelArgs,
+    AddTrackPartConfigArgs, CreateCarModelArgs, InitCarCollisionShapeArgs, UpdateCarModelArgs,
 };
+#[cfg(feature = "wasmtime-backend")]
 pub use host::HostState;
+#[cfg(feature = "wasmtime-backend")]
 pub use instance::{PhysicsLinker, PolyTrackPhysics, create_linker};
 
+#[cfg(feature = "wasmtime-backend")]
 pub(crate) use instance::PhysicsSnapshot;
+
+mod backend;
+pub(crate) use backend::BackendSnapshot;
+pub use backend::PhysicsBackend;
+#[cfg(feature = "wasmtime-backend")]
+pub use exports::Exports;
+#[cfg(feature = "native")]
+mod native;
+#[cfg(feature = "native")]
+pub use native::NativePhysics;
+#[cfg(all(feature = "native", not(feature = "wasmtime-backend")))]
+pub use native::NativePhysics as PolyTrackPhysics;

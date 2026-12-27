@@ -1,9 +1,8 @@
-//! Car state deserialisation from the WASM physics output buffer.
+//! Car state deserialisation from the shared physics output buffer.
 //!
-//! Each call to [`SimulationWorker::update_car`] causes the WASM module to
-//! write 227 bytes into a shared buffer.  The first 4 bytes are a
-//! car ID header; [`CarState::deserialize`] receives the remaining
-//! 223 bytes as a `&[u8]` slice directly from WASM linear memory - no copy.
+//! Each call to [`SimulationWorker::update_car`] writes to a shared 227-byte
+//! buffer. The first 4 bytes contain the car ID. Both backends read the
+//! remaining 223 bytes directly from the physics heap.
 //!
 //! [`SimulationWorker::update_car`]: super::worker::SimulationWorker::update_car
 
@@ -67,7 +66,7 @@ pub struct CarState {
 
 /// Up to 4 collision impulse magnitudes, stored inline without heap allocation.
 ///
-/// The WASM physics module never produces more than 4 impulses per tick, so a
+/// The physics engine never produces more than 4 impulses per tick, so a
 /// fixed-size array with a length field is sufficient and avoids the per-frame
 /// `Vec` allocation that would otherwise occur.
 #[derive(Debug, Clone)]
@@ -145,11 +144,10 @@ impl CollisionImpulses {
 /// **Control byte bits:**
 /// - bit 0: `up`, 1: `right`, 2: `down`, 3: `left`, 4: `reset`, 5: `brake_light`
 impl CarState {
-    /// Deserialise a [`CarState`] from the 223-byte payload written by the WASM
-    /// module.
+    /// Deserialise a [`CarState`] from the 223-byte physics payload.
     ///
     /// `buf` must be a slice of at least 223 bytes starting after the 4-byte
-    /// header.  Reads directly from WASM linear memory - no copy.
+    /// header. Reads directly from the physics heap.
     ///
     /// # Errors
     /// Returns an error if the buffer is too short, if the impulse count
@@ -230,10 +228,12 @@ impl CarState {
 
         // Matches the original game's exact condition.
         // `wrapping_add` handles the u16::MAX edge case without overflow.
-        // When max_checkpoint == 0 the track has no checkpoints, so the car
-        // always targets the finish line.
+        // Checkpoints start at zero. The maximum is zero for both a single
+        // checkpoint and an empty course, so also inspect slot zero.
+        let no_checkpoints =
+            max_checkpoint == 0 && checkpoint_positions.first().is_none_or(Option::is_none);
         let is_finishline_cp =
-            next_checkpoint_index == max_checkpoint.wrapping_add(1) || max_checkpoint == 0;
+            next_checkpoint_index == max_checkpoint.wrapping_add(1) || no_checkpoints;
 
         let next_checkpoint_position = if is_finishline_cp {
             nearest_position(&position, finish_positions)
@@ -269,7 +269,7 @@ impl CarState {
     }
 }
 
-/// Zero-copy cursor over the WASM car-state buffer.
+/// Zero-copy cursor over the car-state buffer.
 ///
 /// All reads are little-endian.  Bounds are checked lazily on each read; the
 /// error message includes the current position for easy debugging.
@@ -605,6 +605,14 @@ mod tests {
             CarState::deserialize(&buf, 4, &cp_map(&[(2, [7., 8., 9.])]), &finish_pos()).unwrap();
         assert!(!s.is_finishline_cp);
         assert_eq!(s.next_checkpoint_position, [7., 8., 9.]);
+    }
+
+    #[test]
+    fn single_checkpoint_zero_precedes_finish() {
+        let buf = minimal(0, 0, [0.; 3], [0., 0., 0., 1.], 0., 0);
+        let state = CarState::deserialize(&buf, 0, &[Some([2.; 3])], &finish_pos()).unwrap();
+        assert!(!state.is_finishline_cp);
+        assert_eq!(state.next_checkpoint_position, [2.; 3]);
     }
 
     #[test]

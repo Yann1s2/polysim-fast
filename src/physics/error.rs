@@ -23,5 +23,6 @@ pub enum PhysicsError {
 
     /// A wasmtime-level error (trap, type mismatch, instantiation failure, …).
     #[error("wasm error: {0}")]
+    #[cfg(feature = "wasmtime-backend")]
     Wasm(#[from] wasmtime::Error),
 }

@@ -3,6 +3,7 @@
 //! Export names are single ASCII characters - the result of Emscripten's
 //! symbol minification.  They must match the compiled `.wasm` binary exactly.
 
+#[cfg(feature = "wasmtime-backend")]
 use wasmtime::TypedFunc;
 
 /// Arguments to `init_car_collision_shape` (export `"n"`).
@@ -93,6 +94,7 @@ pub type UpdateCarModelArgs = (i32, i32, i32, i32, i32, i32, i32);
 ///
 /// Obtained via [`PolyTrackPhysics::exports`](super::PolyTrackPhysics::exports). All handles share the same
 /// underlying wasmtime store; they are only valid while that store lives.
+#[cfg(feature = "wasmtime-backend")]
 #[derive(Clone)]
 pub struct Exports {
     /// WASM `malloc`: allocate `n` bytes, return pointer.  Export `"l"`.

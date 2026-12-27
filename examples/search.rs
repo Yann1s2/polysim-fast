@@ -3,13 +3,16 @@
 use std::time::Instant;
 
 use polysim::{
-    physics::{PolyTrackPhysics, create_engine},
+    physics::PolyTrackPhysics,
     simulation::{PlayerController, PreparedTrack, SimulationWorker},
 };
 
 fn main() -> anyhow::Result<()> {
-    let engine = create_engine();
-    let (physics, _) = PolyTrackPhysics::from_file(&engine, "physics.wasm")?;
+    #[cfg(feature = "native")]
+    let physics = PolyTrackPhysics::native()?;
+    #[cfg(not(feature = "native"))]
+    let (physics, _) =
+        PolyTrackPhysics::from_file(&polysim::physics::create_engine(), "physics.wasm")?;
     let track = PreparedTrack::from_export_string(include_str!("summer1.txt").trim())?;
     let mut sim = SimulationWorker::new(physics, track)?;
     sim.init()?;

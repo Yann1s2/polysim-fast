@@ -1,4 +1,4 @@
-//! The [`SimulationWorker`] drives one WASM physics instance.
+//! The [`SimulationWorker`] drives one physics instance.
 
 use anyhow::{Context, anyhow, bail};
 use bytemuck::cast_slice;
@@ -7,7 +7,7 @@ use rayon::prelude::*;
 use super::{car_state::CarState, prepared::PreparedTrack, types::PlayerController};
 use crate::{
     data_reader::{Detector, assets},
-    physics::{Exports, PhysicsSnapshot, PolyTrackPhysics},
+    physics::{BackendSnapshot, PhysicsBackend},
 };
 
 /// Upper bound on `car_id`, since ids are used to directly index a dense
@@ -24,22 +24,21 @@ struct Car {
 /// An immutable save point for a complete worker, including all cars and inputs.
 ///
 /// Reuse it to try different inputs after a common prefix. A snapshot owns
-/// one copy of WASM memory (at least 16 MiB). Share it by reference across
+/// one copy of the physics heap (at least 16 MiB). Share it by reference across
 /// threads and call [`Self::spawn`] once per thread.
 pub struct SimulationSnapshot {
-    physics: PhysicsSnapshot,
+    physics: BackendSnapshot,
     cars: Vec<Option<Car>>,
     state_buffer_ptr: i32,
     prepared: PreparedTrack,
 }
 
 impl SimulationSnapshot {
-    /// Start an independent worker at exactly this tick. Its module and
-    /// track are shared, while the WASM heap is private. No init is needed.
+    /// Start an independent worker at exactly this tick. It shares the
+    /// prepared track and owns a private physics heap. No init is needed.
     pub fn spawn(&self) -> anyhow::Result<SimulationWorker> {
         let physics = self.physics.spawn()?;
         Ok(SimulationWorker {
-            exports: physics.exports(),
             physics,
             cars: self.cars.clone(),
             state_buffer_ptr: self.state_buffer_ptr,
@@ -49,7 +48,7 @@ impl SimulationSnapshot {
     }
 
     /// Evaluate input candidates independently from this exact save point.
-    /// Results follow input order. At most `max_workers` private WASM heaps
+    /// Results follow input order. At most `max_workers` private physics heaps
     /// are used. Each worker handles a chunk and rewinds between candidates.
     ///
     /// Use 1 for sequential evaluation. For repeated tiny batches, reuse
@@ -84,13 +83,13 @@ impl SimulationSnapshot {
         Ok(results.into_iter().flatten().collect())
     }
 
-    /// Size in bytes of the saved WASM heap, excluding Rust metadata.
+    /// Size in bytes of the saved physics heap, excluding Rust metadata.
     pub fn heap_bytes(&self) -> usize {
         self.physics.byte_len()
     }
 }
 
-/// Drives one WASM physics instance for one or more cars on a single track.
+/// Drives one physics instance for one or more cars on a single track.
 ///
 /// # Lifecycle
 ///
@@ -98,7 +97,7 @@ impl SimulationSnapshot {
 /// PreparedTrack::from_export_string(export_str)?
 ///     │
 ///     ▼
-/// SimulationWorker::new(physics, prepared)?   // allocates WASM memory
+/// SimulationWorker::new(physics, prepared)?   // allocates the state buffer
 ///     │
 ///     ▼
 /// worker.init()?                               // uploads part configs
@@ -113,16 +112,13 @@ impl SimulationSnapshot {
 /// }
 /// ```
 ///
-/// # Sharing a compiled module
+/// # Multiple workers
 ///
-/// Compile the WASM module once with [`PolyTrackPhysics::from_file`], then
-/// pass the returned [`Module`] to [`PolyTrackPhysics::from_module`] for each
-/// additional worker to avoid redundant JIT compilation.
-///
-/// [`Module`]: wasmtime::Module
+/// With Wasmtime, reuse the compiled module via `PolyTrackPhysics::from_module`
+/// to avoid repeated JIT compilation. To start multiple workers at the same
+/// tick on either backend, use [`SimulationSnapshot::spawn`].
 pub struct SimulationWorker {
-    physics: PolyTrackPhysics,
-    exports: Exports,
+    physics: PhysicsBackend,
     /// Dense, id-indexed car storage: `cars[id]` is `Some` iff a car with
     /// that id currently exists. Car ids are small caller-chosen integers
     /// (see `MAX_CAR_ID`), so direct indexing gives O(1) lookups in
@@ -145,19 +141,20 @@ impl SimulationWorker {
     /// initialisation cost.
     ///
     /// # Errors
-    /// Propagates any [`PhysicsError`] from WASM memory allocation.
+    /// Propagates allocation errors from the physics backend.
     ///
     /// [`init`]: Self::init
-    /// [`PhysicsError`]: crate::physics::PhysicsError
-    pub fn new(mut physics: PolyTrackPhysics, prepared: PreparedTrack) -> anyhow::Result<Self> {
-        let exports = physics.exports();
+    pub fn new(
+        physics: impl Into<PhysicsBackend>,
+        prepared: PreparedTrack,
+    ) -> anyhow::Result<Self> {
+        let mut physics = physics.into();
         let state_buffer_ptr = physics
             .alloc_bytes(&[0u8; 227])
             .context("allocate shared car state buffer")?;
 
         Ok(Self {
             physics,
-            exports,
             cars: Vec::new(),
             state_buffer_ptr,
             prepared,
@@ -165,13 +162,12 @@ impl SimulationWorker {
         })
     }
 
-    /// Upload per-part collision geometry and detector configuration to the
-    /// WASM module.
+    /// Upload collision geometry and detector settings to the physics engine.
     ///
     /// Iterates **every known asset part type** exactly once, matching the
     /// original game's initialisation order and coverage.  Part types not
-    /// present on the current track are registered anyway; the WASM module
-    /// expects the full catalogue.
+    /// present on the current track are also registered because the physics
+    /// engine expects the full catalogue.
     ///
     /// Must be called exactly once after [`new`], before any cars are created.
     ///
@@ -187,14 +183,11 @@ impl SimulationWorker {
             .alloc_bytes(cast_slice(&asset_data.car_collision_vertices))
             .context("allocate car collision vertices")?;
 
-        self.physics.call(
-            &self.exports.init_car_collision_shape,
-            (
-                asset_data.car_mass_offset,
-                verts_ptr,
-                asset_data.car_collision_vertices.len() as i32,
-            ),
-        )?;
+        self.physics.init_car_collision_shape((
+            asset_data.car_mass_offset,
+            verts_ptr,
+            asset_data.car_collision_vertices.len() as i32,
+        ))?;
         self.physics.free_wasm(verts_ptr)?;
 
         for part_data in &asset_data.track_parts {
@@ -207,25 +200,22 @@ impl SimulationWorker {
             let det = part_data.detector.as_ref().unwrap_or(&det_default);
             let start_offset = part_data.start_offset.unwrap_or([0.0; 3]);
 
-            self.physics.call(
-                &self.exports.add_track_part_config,
-                (
-                    part_data.id as i32,
-                    part_verts_ptr,
-                    part_data.vertices.len() as i32,
-                    det.detector_type,
-                    det.center[0],
-                    det.center[1],
-                    det.center[2],
-                    det.size[0],
-                    det.size[1],
-                    det.size[2],
-                    part_data.start_offset.is_some() as i32,
-                    start_offset[0],
-                    start_offset[1],
-                    start_offset[2],
-                ),
-            )?;
+            self.physics.add_track_part_config((
+                part_data.id as i32,
+                part_verts_ptr,
+                part_data.vertices.len() as i32,
+                det.detector_type,
+                det.center[0],
+                det.center[1],
+                det.center[2],
+                det.size[0],
+                det.size[1],
+                det.size[2],
+                part_data.start_offset.is_some() as i32,
+                start_offset[0],
+                start_offset[1],
+                start_offset[2],
+            ))?;
 
             self.physics.free_wasm(part_verts_ptr)?;
         }
@@ -234,9 +224,10 @@ impl SimulationWorker {
         Ok(())
     }
 
-    /// Save the full simulation at a tick boundary. Requires the original
-    /// 0.6.2/0.6.3 module loaded via [`PolyTrackPhysics::from_file`] or
-    /// [`PolyTrackPhysics::from_bytes`], or a worker spawned from a snapshot.
+    /// Save the full simulation at a tick boundary. With Wasmtime, use
+    /// the original 0.6.2/0.6.3 module loaded via `PolyTrackPhysics::from_file`
+    /// or `PolyTrackPhysics::from_bytes`. Native workers and workers spawned
+    /// from snapshots support this directly.
     pub fn snapshot(&mut self) -> anyhow::Result<SimulationSnapshot> {
         if !self.initialized {
             bail!("call init before snapshot");
@@ -249,13 +240,11 @@ impl SimulationWorker {
         })
     }
 
-    /// Restore all cars, controls and the track from a snapshot of this
-    /// worker or a sibling spawned from the same compiled module.
+    /// Restore all cars, controls and the track from a snapshot taken on
+    /// the same backend. Wasmtime workers must share the compiled module.
     /// This also rolls back any car creation or deletion since the save.
     pub fn restore(&mut self, saved: &SimulationSnapshot) -> anyhow::Result<()> {
         self.physics.restore(&saved.physics)?;
-        // If the heap grew, restore had to replace the instance and handles.
-        self.exports = self.physics.exports();
         self.cars.clone_from(&saved.cars);
         self.state_buffer_ptr = saved.state_buffer_ptr;
         self.prepared = saved.prepared.clone();
@@ -290,11 +279,10 @@ impl SimulationWorker {
         Ok(())
     }
 
-    /// Remove a car from the simulation and free its WASM-side resources.
+    /// Remove a car from the simulation and release its physics resources.
     pub fn delete_car(&mut self, car_id: u32) -> anyhow::Result<()> {
         self.car_mut(car_id)?;
-        self.physics
-            .call(&self.exports.delete_car_model, car_id as i32)?;
+        self.physics.delete_car_model(car_id as i32)?;
         self.cars[car_id as usize] = None;
         Ok(())
     }
@@ -307,7 +295,7 @@ impl SimulationWorker {
         self.create_car(car_id)
     }
 
-    /// Call the WASM `create_car_model` export at the track's start position.
+    /// Create the physics model at the track's start position.
     fn spawn_car_model(&mut self, car_id: u32) -> anyhow::Result<()> {
         // Match simulation_worker.bundle.js exactly: mountain and track are
         // allocated immediately before createCarModel and freed immediately
@@ -326,29 +314,26 @@ impl SimulationWorker {
         };
 
         let s = &self.prepared.data.start;
-        let result = self.physics.call(
-            &self.exports.create_car_model,
-            (
-                car_id as i32,
-                mountain_ptr,
-                self.prepared.data.mountain.vertices.len() as i32,
-                self.prepared.data.mountain.offset[0],
-                self.prepared.data.mountain.offset[1],
-                self.prepared.data.mountain.offset[2],
-                track_ptr,
-                (self.prepared.data.track_bytes.len() / 19) as i32,
-                s.position[0],
-                s.position[1],
-                s.position[2],
-                s.quaternion[0],
-                s.quaternion[1],
-                s.quaternion[2],
-                s.quaternion[3],
-            ),
-        );
+        let result = self.physics.create_car_model((
+            car_id as i32,
+            mountain_ptr,
+            self.prepared.data.mountain.vertices.len() as i32,
+            self.prepared.data.mountain.offset[0],
+            self.prepared.data.mountain.offset[1],
+            self.prepared.data.mountain.offset[2],
+            track_ptr,
+            (self.prepared.data.track_bytes.len() / 19) as i32,
+            s.position[0],
+            s.position[1],
+            s.position[2],
+            s.quaternion[0],
+            s.quaternion[1],
+            s.quaternion[2],
+            s.quaternion[3],
+        ));
 
         // Preserve the browser worker's successful-path free order. Also try
-        // to release both temporary buffers if the WASM call reports an error.
+        // to release both temporary buffers if model creation reports an error.
         let free_mountain = self.physics.free_wasm(mountain_ptr);
         let free_track = self.physics.free_wasm(track_ptr);
         result?;
@@ -389,7 +374,7 @@ impl SimulationWorker {
     }
 
     /// Hold the current inputs for exactly `ticks` physics steps and
-    /// decode only the final state. Every WASM step still executes, even
+    /// decode only the final state. Every physics step still executes, even
     /// past the finish. Use [`Self::update_car`] for intermediate events.
     /// Returns an error without stepping if `ticks` is zero.
     pub fn advance_car(&mut self, car_id: u32, ticks: u32) -> anyhow::Result<CarState> {
@@ -437,13 +422,10 @@ impl SimulationWorker {
             c.reset as i32,
             self.state_buffer_ptr,
         );
-        for _ in 0..ticks {
-            self.physics.call(&self.exports.update_car_model, args)?;
-        }
-        Ok(())
+        self.physics.update_car_model(args, ticks)
     }
 
-    /// Run the WASM module's built-in determinism self-test.
+    /// Run the physics engine's built-in determinism self-test.
     ///
     /// Returns `true` if the test passes.  Should be called once after
     /// [`init`] to verify that the physics module is operating deterministically
@@ -451,7 +433,7 @@ impl SimulationWorker {
     ///
     /// [`init`]: Self::init
     pub fn determinism_test(&mut self) -> anyhow::Result<bool> {
-        Ok(self.physics.call(&self.exports.test_determinism, ())? != 0)
+        Ok(self.physics.test_determinism()? != 0)
     }
 
     /// Return a mutable reference to the car with `car_id`, or an error.

@@ -1038,6 +1038,7 @@ dependencies = [
  "rayon",
  "sha2",
  "thiserror",
+ "wasmparser",
  "wasmtime",
 ]
 

@@ -1,4 +1,4 @@
-//! Pre-computed, WASM-independent track data.
+//! Track data shared by both physics backends.
 //!
 //! Build a [`PreparedTrack`] once from a track export string, then hand it to
 //! as many [`SimulationWorker`]s as needed - e.g. one per AI agent, or one for
@@ -31,8 +31,7 @@ static START_OFFSETS: LazyLock<[Option<[f32; 3]>; 256]> = LazyLock::new(|| {
     offsets
 });
 
-/// All data derived from a track export string that can be computed without a
-/// WASM instance.
+/// Track data prepared once before creating any physics instances.
 ///
 /// Construct with [`PreparedTrack::from_export_string`] and pass to
 /// [`SimulationWorker::new`]. Cloning this handle shares the immutable buffers
@@ -46,14 +45,14 @@ pub struct PreparedTrack {
 
 #[derive(Debug)]
 pub(super) struct TrackData {
-    /// Binary track blob in the 19-bytes-per-block format expected by WASM.
+    /// Packed track data in the 19-byte block format used by both backends.
     pub(super) track_bytes: Vec<u8>,
     /// Procedurally generated mountain collision mesh.
     pub(super) mountain: MountainMesh,
     /// Car spawn pose at the start of the race.
     pub(super) start: StartTransform,
     /// Highest checkpoint index present on the track.
-    /// `0` means the track has no numbered checkpoints.
+    /// Zero may indicate either no checkpoints or a single checkpoint at index 0.
     pub(super) max_checkpoint: u16,
     /// O(1) direct-index lookup: checkpoint index → world-space block centre.
     /// Built once; used every physics tick to resolve `next_checkpoint_position`.
@@ -128,7 +127,7 @@ impl PreparedTrack {
         })
     }
 
-    /// Returns the highest checkpoint index present on the track (0 = no checkpoints).
+    /// Returns the highest checkpoint index. Zero also covers tracks with no checkpoints.
     #[must_use]
     pub fn max_checkpoint(&self) -> u16 {
         self.data.max_checkpoint

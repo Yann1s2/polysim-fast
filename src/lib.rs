@@ -1,112 +1,46 @@
-//! `polysim` - headless PolyTrack physics simulation.
+//! Headless PolyTrack simulation for replays, input search and AI training.
 //!
-//! Wraps the PolyTrack WASM physics engine in a safe, ergonomic Rust API
-//! for deterministic, headless car simulation. Useful for TAS tooling, AI
-//! training loops, replay systems, and any other use case requiring fast
-//! offline simulation.
+//! Choose a [physics backend](physics), decode a track once with
+//! [`PreparedTrack`](simulation::PreparedTrack), then drive one or more cars
+//! with a [`SimulationWorker`](simulation::SimulationWorker).
 //!
-//! # Architecture
+//! # A first run on Summer 1
 //!
-//! There are two layers:
-//!
-//! - **[`physics`]** - low-level WASM wrapper. Owns the wasmtime [`Store`],
-//!   linear memory, and typed export handles. You rarely need to touch this
-//!   directly.
-//! - **[`simulation`]** - high-level API. [`PreparedTrack`] decodes a track
-//!   export string once; [`SimulationWorker`] drives one WASM instance with
-//!   one or more simultaneous cars.
-//!
-//! [`Store`]: wasmtime::Store
-//! [`PreparedTrack`]: simulation::PreparedTrack
-//! [`SimulationWorker`]: simulation::SimulationWorker
-//!
-//! # Quick start
+//! The default `native` feature compiles the verified physics to Rust at build time.
+//! The `wasmtime-backend` feature lets you load the module at runtime.
+//! This example selects native physics when both are enabled.
 //!
 //! ```no_run
 //! use polysim::{
-//!     physics::{PolyTrackPhysics, create_engine},
+//!     physics::PolyTrackPhysics,
 //!     simulation::{PlayerController, PreparedTrack, SimulationWorker},
 //! };
 //!
-//! // 1. Compile the WASM module once - expensive, share across workers.
-//! let engine = create_engine();
-//! let (physics, module) = PolyTrackPhysics::from_file(&engine, "physics.wasm")?;
+//! #[cfg(feature = "native")]
+//! let physics = PolyTrackPhysics::native()?;
+//! #[cfg(not(feature = "native"))]
+//! let (physics, _) = PolyTrackPhysics::from_file(
+//!     &polysim::physics::create_engine(), "physics.wasm",
+//! )?;
 //!
-//! // 2. Decode static track data - also done once per track.
 //! let code = std::fs::read_to_string("examples/summer1.txt")?;
-//! let prepared = PreparedTrack::from_export_string(code.trim())?;
-//!
-//! // 3. Create a worker, initialise it, and spawn a car.
-//! let mut worker = SimulationWorker::new(physics, prepared)?;
+//! let track = PreparedTrack::from_export_string(code.trim())?;
+//! let mut worker = SimulationWorker::new(physics, track)?;
 //! worker.init()?;
 //! worker.create_car(0)?;
-//!
-//! // 4. Step the simulation.
-//! for _ in 0..5000 {
-//!     worker.set_car_controls(
-//!         0,
-//!         PlayerController {
-//!             up: true,
-//!             ..Default::default()
-//!         },
-//!     )?;
-//!     let state = worker.update_car(0)?;
-//!     if state.finish_frames.is_some() {
-//!         break;
-//!     }
-//! }
-//!
-//! // 5. Spawn more workers cheaply from the compiled module.
-//! let physics2 = PolyTrackPhysics::from_module(&engine, &module)?;
+//! worker.set_car_controls(0, PlayerController { up: true, ..Default::default() })?;
+//! let state = worker.advance_car(0, 1000)?;
+//! println!("Speed after 1000 ticks is {:.1} km/h", state.speed_kmh);
 //! # Ok::<(), anyhow::Error>(())
 //! ```
 //!
-//! # Multiple simultaneous cars
-//!
-//! A single [`SimulationWorker`] can run many cars at once. It mirrors the
-//! browser worker's shared output buffer and deserialises each result before
-//! the next update can overwrite it:
-//!
-//! ```no_run
-//! # use polysim::{physics::{PolyTrackPhysics, create_engine}, simulation::{PlayerController, PreparedTrack, SimulationWorker}};
-//! # let engine = create_engine();
-//! # let (physics, _) = PolyTrackPhysics::from_file(&engine, "physics.wasm")?;
-//! # let code = std::fs::read_to_string("examples/summer1.txt")?;
-//! # let prepared = PreparedTrack::from_export_string(code.trim())?;
-//! # let mut worker = SimulationWorker::new(physics, prepared)?;
-//! # worker.init()?;
-//! worker.create_car(0)?;
-//! worker.create_car(1)?;
-//! worker.create_car(2)?;
-//!
-//! worker.set_car_controls(0, PlayerController { up: true,  ..Default::default() })?;
-//! worker.set_car_controls(1, PlayerController { up: true, right: true, ..Default::default() })?;
-//! worker.set_car_controls(2, PlayerController { up: true, left:  true, ..Default::default() })?;
-//!
-//! let state0 = worker.update_car(0)?;
-//! let state1 = worker.update_car(1)?;
-//! let state2 = worker.update_car(2)?;
-//! # Ok::<(), anyhow::Error>(())
-//! ```
-//!
-//! # Multiple parallel workers
-//!
-//! Compile the WASM module once, then instantiate one
-//! [`PolyTrackPhysics`](physics::PolyTrackPhysics) per thread via
-//! [`PolyTrackPhysics::from_module`](physics::PolyTrackPhysics::from_module).
-//! Each worker owns its own WASM heap - no locking required between workers:
-//!
-//! ```no_run
-//! # use polysim::physics::{PolyTrackPhysics, create_engine};
-//! # use wasmtime::Module;
-//! let engine = create_engine();
-//! let module = Module::from_file(&engine, "physics.wasm")?;
-//!
-//! // Each thread gets its own physics instance from the shared module.
-//! let worker_a = PolyTrackPhysics::from_module(&engine, &module)?;
-//! let worker_b = PolyTrackPhysics::from_module(&engine, &module)?;
-//! # Ok::<(), anyhow::Error>(())
-//! ```
+//! Use [`update_car`](simulation::SimulationWorker::update_car) to inspect every
+//! tick or [`advance_car`](simulation::SimulationWorker::advance_car) to hold
+//! the same inputs and read just the final state. The [simulation module](simulation)
+//! shows how to compare several steering choices from a shared starting point.
+
+#[cfg(not(any(feature = "native", feature = "wasmtime-backend")))]
+compile_error!("enable either native or wasmtime-backend");
 
 pub mod data_reader;
 pub mod physics;

@@ -3,13 +3,13 @@ name = "polysim"
 version = "1.0.1"
 edition = "2024"
 rust-version = "1.94"
-description = "Headless PolyTrack simulation in Rust with reusable snapshots and parallel input search"
+description = "Native Rust physics for single-car PolyTrack replays and parallel input search"
 license = "Apache-2.0"
 repository = "https://github.com/Yann1s2/polysim-fast"
 readme = "README.md"
 keywords = ["polytrack", "simulation", "physics", "wasm", "gamedev"]
 categories = ["game-development", "simulation", "wasm"]
-exclude = ["target/", "*.wasm"]
+exclude = ["target/", "*.wasm", "native/physics.rs"]
 
 [lib]
 name = "polysim"
@@ -18,25 +18,48 @@ path = "src/lib.rs"
 [[bench]]
 name = "sim"
 harness = false
+required-features = ["wasmtime-backend"]
+
+[[example]]
+name = "drive"
+required-features = ["native"]
+
+[[example]]
+name = "compare"
+required-features = ["native", "wasmtime-backend"]
+
+[features]
+default = ["native"]
+native = ["dep:wasmparser", "dep:sha2"]
+wasmtime-backend = ["dep:wasmtime", "dep:sha2"]
+
+[build-dependencies]
+wasmparser = { version = "0.252", optional = true, default-features = false, features = ["std"] }
+sha2 = { version = "0.10.9", optional = true }
 
 [dependencies]
 anyhow = "1.0.104"
 bytemuck = "1.25.2"
 polytrack-codes = "0.3"
 rayon = "1.12"
-sha2 = "0.10.9"
+sha2 = { version = "0.10.9", optional = true }
 thiserror = "2.0.19"
-wasmtime = { version = "47.0.3", default-features = false, features = [
+wasmtime = { optional = true, version = "47.0.3", default-features = false, features = [
     "anyhow", "cranelift", "parallel-compilation", "runtime", "wat",
 ] }
 
 [profile.release]
 lto = true
 codegen-units = 1
-panic = "abort"
 
 [profile.dev]
 debug = 0
 
+[profile.measure]
+inherits = "release"
+lto = false
+codegen-units = 12
+
 [dev-dependencies]
+sha2 = "0.10.9"
 criterion = { version = "0.8.2", features = ["html_reports"] }

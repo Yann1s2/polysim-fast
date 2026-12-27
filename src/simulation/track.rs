@@ -1,10 +1,8 @@
 //! Track decoding, binary packing, and procedural mountain-mesh generation.
 //!
 //! # Mountain mesh
-//! The background mountain ring is purely cosmetic in the original game but
-//! the WASM physics module also uses it as a collision boundary, so it must be
-//! generated identically.  Generation is driven by a deterministic table-based
-//! RNG ([`TableRng`]) so that the output is identical across platforms.
+//! The mountain ring forms a collision boundary. Both physics backends use
+//! the same deterministic sequence from [`TableRng`] to generate its geometry.
 
 use std::{
     f64::consts::{FRAC_PI_2, PI, SQRT_2, TAU},
@@ -39,7 +37,7 @@ const MOUNTAIN_MIN_RADIUS: f64 = 200.0;
 const MOUNTAIN_RADIUS_BASE: f64 = 160.0;
 
 /// Tracks whose required mountain radius exceeds this value receive no mountain.
-/// Avoids generating a mesh too large to fit in WASM memory.
+/// Avoids generating a mesh too large to fit in the physics heap.
 const MOUNTAIN_MAX_RADIUS: f64 = 4500.0;
 
 /// Procedurally generated background mountain mesh.
@@ -49,8 +47,8 @@ pub struct MountainMesh {
     /// Length is always a multiple of 9 (3 vertices × 3 floats per triangle).
     /// Empty when the track is too large for a mountain ([`MOUNTAIN_MAX_RADIUS`]).
     pub vertices: Vec<f32>,
-    /// World-space translation applied to all vertices when passed to the WASM
-    /// module.  Equals the track centre in XZ, Y = 0.
+    /// World-space translation applied to all vertices by the physics engine.
+    /// Equals the track centre in XZ, Y = 0.
     pub offset: [f32; 3],
 }
 
@@ -115,8 +113,7 @@ pub fn decode_track(export_string: &str) -> anyhow::Result<TrackInfo> {
     decode_track_data(&track.track_data).ok_or_else(|| anyhow!("failed to decode track data"))
 }
 
-/// Serialise track data into the compact binary format consumed by the WASM
-/// physics module.
+/// Serialise track data into the binary format used by both physics backends.
 ///
 /// # Wire format (19 bytes per block, little-endian)
 ///

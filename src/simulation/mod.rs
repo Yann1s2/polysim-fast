@@ -1,46 +1,39 @@
-//! High-level simulation layer.
+//! Run cars on a prepared track and compare input sequences.
 //!
-//! This module wraps the low-level WASM physics calls in an ergonomic Rust API
-//! suitable for AI training loops and replay systems.
+//! Create a [`SimulationWorker`] with either [physics backend](crate::physics).
+//! Call [`init`](SimulationWorker::init) once, then [create a car](SimulationWorker::create_car)
+//! for each ID you want to drive. Each car keeps its own [`PlayerController`]
+//! until you change its inputs or recreate it.
 //!
-//! # Typical usage
+//! # Compare three steering choices
+//!
+//! Start with an initialised worker containing car 0. Drive straight for
+//! 1,000 ticks, then evaluate left, straight and right for 400 ticks each.
+//! Every candidate starts at the same snapshot. The original worker stays
+//! at the point where the snapshot was taken.
 //!
 //! ```no_run
-//! use polysim::{
-//!     physics::{PolyTrackPhysics, create_engine},
-//!     simulation::{PlayerController, PreparedTrack, SimulationWorker},
-//! };
+//! use polysim::simulation::{PlayerController, SimulationWorker};
 //!
-//! const TRACK_EXPORT_STRING: &'static str = "PolyTrack24pdDBvuCABDFAAeL1Ubf5YuEOpZOu9TlLJTI1x80z3XHIY5z83DTiAX0mbmB19KPgF4gN8CODrsPaLf4eUljkI1OO9rFj7CghGZJ5rAKbd2zpCrp4VCzlarogH9tp1fgB";
-//!
-//! // 1. Compile the WASM module once.
-//! let engine = create_engine();
-//! let (physics, _module) = PolyTrackPhysics::from_file(&engine, "physics.wasm")?;
-//!
-//! // 2. Prepare static track data (decode, pack, build mountain, etc.).
-//! let prepared = PreparedTrack::from_export_string(TRACK_EXPORT_STRING)?;
-//!
-//! // 3. Create a worker and initialise it.
-//! let mut worker = SimulationWorker::new(physics, prepared)?;
-//! worker.init()?;
-//!
-//! // 4. Spawn a car and run the simulation loop.
-//! worker.create_car(0)?;
-//! for _ in 0..5000 {
-//!     worker.set_car_controls(
-//!         0,
-//!         PlayerController {
-//!             up: true,
-//!             ..Default::default()
-//!         },
-//!     )?;
-//!     let state = worker.update_car(0)?;
-//!     if state.finish_frames.is_some() {
-//!         break;
-//!     }
+//! fn compare(worker: &mut SimulationWorker) -> anyhow::Result<Vec<[f32; 3]>> {
+//!     let forward = PlayerController { up: true, ..Default::default() };
+//!     worker.set_car_controls(0, forward)?;
+//!     worker.advance_car(0, 1000)?;
+//!     let saved = worker.snapshot()?;
+//!     let choices = [
+//!         PlayerController { left: true, ..forward },
+//!         forward,
+//!         PlayerController { right: true, ..forward },
+//!     ];
+//!     saved.evaluate(&choices, 3, |branch, &input| {
+//!         branch.set_car_controls(0, input)?;
+//!         Ok(branch.advance_car(0, 400)?.position)
+//!     })
 //! }
-//! # Ok::<(), anyhow::Error>(())
 //! ```
+//!
+//! [`SimulationSnapshot::evaluate`] returns results in input order. For repeated
+//! single runs, use [`SimulationWorker::restore`] to rewind an existing worker.
 
 mod car_state;
 mod prepared;
