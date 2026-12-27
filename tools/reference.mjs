@@ -1,5 +1,5 @@
 // Run from the repository root with Node 22+ and trusted PolyTrack 0.6.3 files:
-// node tools/reference.mjs /path/to/0.6.3 [output-directory] [--stress]
+// node tools/reference.mjs /path/to/0.6.3 [output-directory] [--stress] [--validation]
 // The files stay local. No server, browser, or npm packages are needed.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
 
-const [directory, output = 'target/reference'] = process.argv.slice(2).filter(arg => arg !== '--stress');
+const [directory, output = 'target/reference'] = process.argv.slice(2).filter(arg => arg !== '--stress' && arg !== '--validation');
 assert(directory, 'Supply the path to the 0.6.3 game files');
 const sha256 = data => createHash('sha256').update(data).digest('hex');
 
@@ -89,7 +89,37 @@ function seededControls(bits = 0x05ee_da11) {
     };
 }
 
-async function simulate(name, frames, code = summer, seed = undefined) {
+// Held-out controls exercise fast steering reversals, handoffs between
+// braking and throttle, simultaneous inputs, and short reset pulses.
+function validationControls(run) {
+    let bits = Math.imul(0x7f4a7c15, run + 1) >>> 0;
+    let next = 0;
+    return tick => {
+        const change = tick === next;
+        if (change) {
+            bits = (Math.imul(bits, 22695477) + 1) >>> 0;
+            next += 1 + ((bits >>> 12) & 511);
+        }
+        return {
+            up: (bits >>> 29) >= 2,
+            down: ((bits >>> 26) & 7) === 0,
+            right: ((bits >>> 24) & 3) === 1,
+            left: ((bits >>> 22) & 3) === 1,
+            reset: change && ((bits >>> 6) & 63) === 0,
+        };
+    };
+}
+
+function benchmarkMixed(tick) {
+    const t = tick % 6500;
+    const mirror = tick % 13000 >= 6500;
+    const right = t >= 1200 && t < 1600;
+    const left = t >= 2500 && t < 3300;
+    const down = t >= 3900 && t < 4500;
+    return { up: !down, down, right: mirror ? left : right, left: mirror ? right : left, reset: t === 5100 };
+}
+
+async function simulate(name, frames, code = summer, seed = undefined, controls = null) {
     let now = 0;
     let tick;
     const states = [];
@@ -122,7 +152,7 @@ async function simulate(name, frames, code = summer, seed = undefined) {
         send(5, { carId, targetSimulationTimeFrames: null });
     };
     spawn();
-    const seeded = name === 'seeded' || seed !== undefined ? seededControls(seed) : null;
+    const seeded = controls || (name === 'seeded' || seed !== undefined ? seededControls(seed) : null);
     const mixed = name === 'mixed';
     const multi = name === 'multi';
     if (multi) {
@@ -170,5 +200,14 @@ if (process.argv.includes('--stress')) {
     const courses = [summer, sprint, desert, bank, ramp];
     for (let i = 0; i < 20; i++) {
         await simulate('stress-' + i, 50_000, courses[i % courses.length], Math.imul(0x9e3779b9, i + 1) >>> 0);
+    }
+}
+
+// Kept separate from the compiler's stress input set.
+if (process.argv.includes('--validation')) {
+    const tracks = [summer, sprint, desert, bank, ramp];
+    await simulate('benchmark-mixed', 26_000, summer, undefined, benchmarkMixed);
+    for (let i = 0; i < 20; i++) {
+        await simulate('validation-' + i, 50_000, tracks[i % tracks.length], undefined, validationControls(i));
     }
 }

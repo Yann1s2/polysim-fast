@@ -33,6 +33,9 @@ struct QueryPath {
                (!Ray || btRayAabb2(origin,inv,sign,bounds,t,0.0f,length));
     }
 };
+// Only consumed by the non-recursive wheel candidate collector directly
+// after a ray query. The caller copies the four bounds before the next query.
+thread_local const QueryPath* lastRay = nullptr;
 struct Cache {
     std::uint64_t epoch;
     bool replaying;
@@ -77,6 +80,7 @@ bool cachedQuery(const btOptimizedBvhNode *tree, int count,
     for (const auto& p : cache.paths) {
         if (p.tree==tree && p.count==count && p.accepts<Ray>(lo,hi,origin,inv,sign,length)) {
             if (maxIterations<p.visits) maxIterations=p.visits;
+            if constexpr (Ray) lastRay = &p;
             // Nested traversal must not overwrite this path while in use.
             struct Guard {
                 bool& flag;
@@ -130,8 +134,22 @@ bool cachedQuery(const btOptimizedBvhNode *tree, int count,
     if (maxIterations<p.visits) maxIterations=p.visits;
     if (reusable && cache.epoch==generation) {
         cache.paths[cache.next]=p;
+        if constexpr (Ray) lastRay = &cache.paths[cache.next];
         cache.next=(cache.next+1)%8;
     }
     return true;
 }
+}
+
+extern "C" bool psLastRay(btVector3* out) {
+    if (!lastRay) return false;
+    out[0] = lastRay->above;
+    out[1] = lastRay->below;
+    out[2] = lastRay->bounds[0];
+    out[3] = lastRay->bounds[1];
+    return true;
+}
+
+extern "C" std::uint64_t psGeometryEpoch() {
+    return rayEpoch.load(std::memory_order_acquire);
 }

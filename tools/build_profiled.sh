@@ -23,7 +23,7 @@ configure_profile() {
 configure_profile -fprofile-generate
 export POLYSIM_DECOMP_LIB="$build/lib"
 cargo rustc --locked --profile measure --test physics --message-format=json-render-diagnostics \
-    -j3 -- -C link-arg=-fprofile-generate > "$build/compiler.jsonl"
+    -j3 -- -C linker=clang -C link-arg=-fprofile-generate > "$build/compiler.jsonl"
 trainer=$(python3 - "$build/compiler.jsonl" <<'PY'
 import json
 import sys
@@ -40,5 +40,5 @@ PY
 LLVM_PROFILE_FILE="$build/stress.profraw" "$trainer" decomp::collision_stress --exact --ignored --test-threads=1
 "$profdata" merge -output="$build/stress.profdata" "$build/stress.profraw"
 configure_profile "-fprofile-use=$build/stress.profdata"
-cargo test --locked --profile measure -j3 --lib --test physics -- --include-ignored --test-threads=2
+cargo test --locked --profile measure -j3 --lib --test physics --test validation -- --include-ignored --test-threads=2
 printf 'Profiled libraries in %s/lib\n' "$build"

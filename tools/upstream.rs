@@ -40,7 +40,9 @@ fn main() -> Result<()> {
         let (_, module) = PolyTrackPhysics::from_file(&engine, "physics.wasm")?;
         move || PolyTrackPhysics::from_module(&engine, &module)
     };
-    #[cfg(feature = "native")]
+    #[cfg(polysim_decomp)]
+    let physics = polysim::physics::DecompPhysics::new;
+    #[cfg(all(feature = "native", not(polysim_decomp)))]
     let physics = polysim::physics::NativePhysics::new;
 
     let mut commands = io::stdin().lock().lines();

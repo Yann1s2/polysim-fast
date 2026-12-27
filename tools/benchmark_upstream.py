@@ -1,4 +1,4 @@
-"""Rebuild and compare the two pinned PolySim revisions. Only stdlib, Git and Cargo."""
+"""Compare the pinned Rust revisions or a local profiled engine against original PolySim."""
 import argparse
 from contextlib import ExitStack
 from hashlib import sha256
@@ -32,7 +32,7 @@ DRIVES = [
 BONUS = [("grid", "summer1", 500), ("clone", "summer1", 4096)]
 
 
-def build(directory, repo, commit):
+def build(directory, repo, commit, adapter=None):
     # Both commits are in the fork's history. Fall back to GitHub for shallow clones.
     source = ROOT
     if run(["git", "cat-file", "-e", commit], cwd=ROOT, stderr=PIPE).returncode:
@@ -46,6 +46,9 @@ def build(directory, repo, commit):
     target = directory / "target"
     env = dict(os.environ, CARGO_TARGET_DIR=str(target))
     env.pop("POLYSIM_NATIVE_RS", None)
+    env.pop("POLYSIM_DECOMP_LIB", None)
+    if adapter:
+        env["POLYSIM_DECOMP_LIB"] = str(adapter)
     if "POLYSIM_WASM" in env or (ROOT / "physics.wasm").exists():
         env["POLYSIM_WASM"] = str(Path(env.get("POLYSIM_WASM", ROOT / "physics.wasm")).resolve())
     run(["cargo", "build", "--locked", "--release", "--bin", "timed_replay"],
@@ -102,7 +105,7 @@ def measure(children, name, track, count, pairs):
     return row
 
 
-def benchmark(binaries, working_dir, pairs):
+def benchmark(binaries, working_dir, pairs, revisions=REVISIONS, decomp=False):
     digest = sha256((working_dir / "physics.wasm").read_bytes()).hexdigest()
     if digest != MODULE:
         raise RuntimeError("unexpected physics module")
@@ -111,7 +114,7 @@ def benchmark(binaries, working_dir, pairs):
         children = [stack.enter_context(Popen([exe], cwd=working_dir, stdin=PIPE, stdout=PIPE))
                     for exe in binaries]
         try:
-            for case in DRIVES + BONUS:
+            for case in (DRIVES if decomp else DRIVES + BONUS):
                 row = measure(children, *case, pairs)
                 for child in children:
                     send(child, "next")
@@ -127,7 +130,17 @@ def benchmark(binaries, working_dir, pairs):
                 if child.poll() is None:
                     child.terminate()
     comparable = [r for r in results[:len(DRIVES)] if "speedup" in r]
-    return dict(revisions=REVISIONS, module_sha256=digest,
+    if decomp and [r["name"] for r in comparable] != [n for n, _, _ in DRIVES if n != "desert"]:
+        raise RuntimeError("unexpected set of matching replays")
+    if decomp:
+        desert = next(r for r in results if r["name"] == "desert")
+        if desert.get("first_different_update") != 7834 or desert.get("first_sha256") != [
+            "d76a059bd5ff82cb26cdd45b178e470e57d233f273fcbd9b03cf091de1e2c276",
+            "088bec2ba95c8cc8a904ed8bdeffdab33e2c753082dc3be4fa5c04930b2c4b32",
+        ]:
+            raise RuntimeError("unexpected Desert Ridge trajectory")
+    return dict(revisions=revisions, module_sha256=digest,
+                backend="polydecomp" if decomp else "native",
                 rustc=check_output(["rustc", "-V"], text=True).strip(),
                 platform=platform.platform(), machine=platform.machine(),
                 cpu=check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip()
@@ -147,20 +160,29 @@ def report(data):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pairs", type=int, default=32)
+    parser.add_argument("--decomp", type=Path, metavar="LIB_DIR",
+                        help="test HEAD with the prebuilt PolyDecomp adapter (single-car only)")
     args = parser.parse_args()
     if args.pairs < 2 or args.pairs % 2:
         parser.error("use a positive even number of pairs")
     with TemporaryDirectory(prefix="polysim-") as tmp:
         base = Path(tmp)
-        original, fork = [build(base / repo.split("/")[1], repo, sha)
-                          for repo, sha in REVISIONS.items()]
+        revisions = REVISIONS.copy()
+        if args.decomp:
+            revisions["Yann1s2/polysim-fast"] = check_output(
+                ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+        original, fork = [
+            build(base / repo.split("/")[1], repo, sha,
+                  args.decomp.resolve() if args.decomp and repo == "Yann1s2/polysim-fast" else None)
+            for repo, sha in revisions.items()
+        ]
         working_dir = base / "polysim-fast"
         local = Path(os.environ.get("POLYSIM_WASM", ROOT / "physics.wasm"))
         # Use the native build's verified module for the original Wasmtime engine too.
         if not local.exists():
             local = next((working_dir / "target/release/build").glob("polysim-*/out/polytrack-0.6.3.wasm"))
         copyfile(local, working_dir / "physics.wasm")
-        report(benchmark([original, fork], working_dir, args.pairs))
+        report(benchmark([original, fork], working_dir, args.pairs, revisions, bool(args.decomp)))
 
 
 if __name__ == "__main__":
