@@ -6,6 +6,8 @@ Run a [PolyTrack](https://kodub.itch.io/polytrack) replay one millisecond at a t
 
 On an Apple M2, the new collision code used **24% less CPU time** on Winter Sprint from start to finish and **20% less** during sustained barrier contact on Summer 1. [Single-car measurements](docs/performance.md#benchmark-a-single-car) compare against the preceding Rust build and include resetting the car.
 
+For one car, the optional [profiled PolyDecomp build](docs/polydecomp.md) finished Winter Sprint in **5.97 ms** on an Apple M2. The original PolySim took **15.49 ms** and the default Rust engine took **9.93 ms** in the same comparison. The C++ backend needs a separate checkout and does not support snapshots.
+
 ## Drive Winter Sprint
 
 Install [Rust 1.94+](https://rustup.rs/) and save the [original 0.6.3 physics module](https://app-polytrack.kodub.com/0.6.3/polytrack_physics.wasm) as `physics.wasm` in the repository root. The first build verifies the file and translates it locally. The resulting executable needs no game files or WASM runtime.

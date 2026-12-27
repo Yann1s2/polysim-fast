@@ -1,0 +1,28 @@
+cmake_minimum_required(VERSION 3.20)
+project(polysim_adapter LANGUAGES C CXX)
+if(NOT IS_ABSOLUTE "${POLYDECOMP_DIR}" OR NOT EXISTS "${POLYDECOMP_DIR}/src/optimized/include/polytrack/simulation.h")
+    message(FATAL_ERROR "Set POLYDECOMP_DIR to an absolute path to an authorized local checkout")
+endif()
+set(PT_CHECKED_API ON CACHE BOOL "" FORCE)
+set(PT_BUILD_FAITHFUL OFF CACHE BOOL "" FORCE)
+set(PT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(PT_BULLET_PROFILE OFF CACHE BOOL "" FORCE)
+set(PT_LTO ON CACHE BOOL "" FORCE)
+set(PT_NATIVE_ARCH ON CACHE BOOL "" FORCE)
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+add_subdirectory("${POLYDECOMP_DIR}" engine)
+add_library(polysim_adapter STATIC polydecomp.cpp)
+target_compile_features(polysim_adapter PRIVATE cxx_std_17)
+target_compile_options(polysim_adapter PRIVATE -fno-fast-math -ffp-contract=off)
+target_link_libraries(polysim_adapter PRIVATE polytrack_physics)
+
+option(POLYSIM_TUNED "Enable the single-car collision optimizations" ON)
+if(POLYSIM_TUNED)
+    target_compile_definitions(polysim_adapter PRIVATE POLYSIM_TUNED=1)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        apply_bullet.py cache.inl support.inl)
+    # The dependency regenerates a private Bullet copy on every configure.
+    execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/apply_bullet.py"
+                    "${CMAKE_BINARY_DIR}" COMMAND_ERROR_IS_FATAL ANY)
+endif()

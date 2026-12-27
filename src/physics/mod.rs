@@ -64,6 +64,10 @@ pub use instance::{PhysicsLinker, PolyTrackPhysics, create_linker};
 #[cfg(feature = "wasmtime-backend")]
 pub(crate) use instance::PhysicsSnapshot;
 
+#[cfg(polysim_decomp)]
+mod decomp;
+#[cfg(polysim_decomp)]
+pub use decomp::DecompPhysics;
 mod backend;
 pub(crate) use backend::BackendSnapshot;
 pub use backend::PhysicsBackend;

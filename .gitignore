@@ -31,3 +31,5 @@ simulation_assets.json
 
 # Generated locally from the supplied physics module
 /native/physics.rs
+
+__pycache__/

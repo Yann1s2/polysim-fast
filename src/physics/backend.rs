@@ -14,7 +14,16 @@ use super::{Exports, PhysicsSnapshot, PolyTrackPhysics};
 /// Pass the loaded instance directly. The worker converts it into this type.
 pub struct PhysicsBackend(Backend);
 
+#[cfg(polysim_decomp)]
+impl From<super::DecompPhysics> for PhysicsBackend {
+    fn from(sim: super::DecompPhysics) -> Self {
+        Self(Backend::Decomp(Box::new(sim)))
+    }
+}
+
 enum Backend {
+    #[cfg(polysim_decomp)]
+    Decomp(Box<super::DecompPhysics>),
     #[cfg(feature = "wasmtime-backend")]
     Wasmtime(Box<WasmtimeInstance>),
     #[cfg(feature = "native")]
@@ -91,16 +100,48 @@ macro_rules! export {
                 Backend::Wasmtime(w) => w.physics.call(&w.exports.$name, args).map_err(Into::into),
                 #[cfg(feature = "native")]
                 Backend::Native(n) => n.$name(args),
+                #[cfg(polysim_decomp)]
+                Backend::Decomp(_) => anyhow::bail!("unexpected heap export on local C++ backend"),
             }
         }
     };
 }
 
 impl PhysicsBackend {
+    #[cfg(polysim_decomp)]
+    pub(crate) fn decomp(&mut self) -> Option<&mut super::DecompPhysics> {
+        if let Backend::Decomp(sim) = &mut self.0 {
+            Some(sim)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn allocate_state(&mut self) -> Result<i32> {
+        use anyhow::Context;
+        #[cfg(polysim_decomp)]
+        if self.decomp().is_some() {
+            return Ok(0);
+        }
+        self.alloc_bytes(&[0; 227])
+            .context("allocate shared car state buffer")
+    }
     export!(init_car_collision_shape, InitCarCollisionShapeArgs);
     export!(add_track_part_config, AddTrackPartConfigArgs);
     export!(create_car_model, CreateCarModelArgs);
-    export!(delete_car_model, i32);
+    pub(crate) fn delete_car_model(&mut self, id: i32) -> Result<()> {
+        match &mut self.0 {
+            #[cfg(feature = "wasmtime-backend")]
+            Backend::Wasmtime(w) => w
+                .physics
+                .call(&w.exports.delete_car_model, id)
+                .map_err(Into::into),
+            #[cfg(feature = "native")]
+            Backend::Native(n) => n.delete_car_model(id),
+            #[cfg(polysim_decomp)]
+            Backend::Decomp(n) => n.delete_car_model(id),
+        }
+    }
 
     #[inline]
     pub(crate) fn update_car_model(&mut self, args: UpdateCarModelArgs, ticks: u32) -> Result<()> {
@@ -114,6 +155,8 @@ impl PhysicsBackend {
             }
             #[cfg(feature = "native")]
             Backend::Native(n) => n.update_car_model(args, ticks),
+            #[cfg(polysim_decomp)]
+            Backend::Decomp(n) => n.update_car_model(args, ticks),
         }
     }
 
@@ -126,6 +169,8 @@ impl PhysicsBackend {
                 .map_err(Into::into),
             #[cfg(feature = "native")]
             Backend::Native(n) => n.test_determinism(),
+            #[cfg(polysim_decomp)]
+            Backend::Decomp(n) => n.test_determinism(),
         }
     }
 
@@ -135,6 +180,8 @@ impl PhysicsBackend {
             Backend::Wasmtime(w) => w.physics.alloc_bytes(data).map_err(Into::into),
             #[cfg(feature = "native")]
             Backend::Native(n) => n.alloc_bytes(data),
+            #[cfg(polysim_decomp)]
+            Backend::Decomp(_) => anyhow::bail!("C++ backend does not allocate a linear heap"),
         }
     }
 
@@ -144,6 +191,8 @@ impl PhysicsBackend {
             Backend::Wasmtime(w) => w.physics.free_wasm(ptr).map_err(Into::into),
             #[cfg(feature = "native")]
             Backend::Native(n) => n.free_wasm(ptr),
+            #[cfg(polysim_decomp)]
+            Backend::Decomp(_) => anyhow::bail!("C++ backend does not allocate a linear heap"),
         }
     }
 
@@ -154,6 +203,12 @@ impl PhysicsBackend {
             Backend::Wasmtime(w) => w.physics.wasm_slice(ptr, len).map_err(Into::into),
             #[cfg(feature = "native")]
             Backend::Native(n) => n.wasm_slice(ptr, len),
+            #[cfg(polysim_decomp)]
+            Backend::Decomp(n) => n
+                .output
+                .get(ptr as usize..)
+                .and_then(|b| b.get(..len))
+                .ok_or_else(|| anyhow::anyhow!("read outside state buffer")),
         }
     }
 
@@ -163,6 +218,8 @@ impl PhysicsBackend {
             Backend::Wasmtime(w) => Snapshot::Wasmtime(w.physics.snapshot()?),
             #[cfg(feature = "native")]
             Backend::Native(n) => Snapshot::Native(n.snapshot()?),
+            #[cfg(polysim_decomp)]
+            Backend::Decomp(_) => anyhow::bail!("snapshots require the Rust or Wasmtime backend"),
         }))
     }
 
@@ -177,7 +234,7 @@ impl PhysicsBackend {
             }
             #[cfg(feature = "native")]
             (Backend::Native(n), Snapshot::Native(s)) => n.restore(s),
-            #[cfg(all(feature = "native", feature = "wasmtime-backend"))]
+            #[cfg(any(polysim_decomp, all(feature = "native", feature = "wasmtime-backend")))]
             _ => anyhow::bail!("snapshot belongs to a different physics backend"),
         }
     }
