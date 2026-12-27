@@ -1,5 +1,11 @@
 //! Choose the physics engine for a [`SimulationWorker`](crate::simulation::SimulationWorker).
 //!
+//! # Single-car replays
+//!
+//! With the default features, use `DrivePhysics` for single-car replay speed.
+//! It selects the bundled runtime on Apple Silicon and native Rust elsewhere.
+//! Choose `NativePhysics` explicitly for snapshots and parallel search.
+//!
 //! # Native Rust
 //!
 //! The default `native` feature uses the original 0.6.2/0.6.3 physics file at build time.
@@ -68,6 +74,12 @@ pub(crate) use instance::PhysicsSnapshot;
 mod decomp;
 #[cfg(polysim_decomp)]
 pub use decomp::DecompPhysics;
+/// Single-car engine selected at build time. Use NativePhysics for snapshots.
+#[cfg(polysim_decomp)]
+pub use decomp::DecompPhysics as DrivePhysics;
+/// Single-car engine on targets without a bundled or custom runtime.
+#[cfg(all(feature = "native", not(polysim_decomp)))]
+pub use native::NativePhysics as DrivePhysics;
 mod backend;
 pub(crate) use backend::BackendSnapshot;
 pub use backend::PhysicsBackend;

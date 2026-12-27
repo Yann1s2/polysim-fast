@@ -160,15 +160,21 @@ def report(data):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pairs", type=int, default=32)
-    parser.add_argument("--decomp", type=Path, metavar="LIB_DIR",
+    engine = parser.add_mutually_exclusive_group()
+    engine.add_argument("--bundled", action="store_true",
+                        help="compare HEAD using its bundled Apple Silicon runtime")
+    engine.add_argument("--decomp", type=Path, metavar="LIB_DIR",
                         help="test HEAD with the prebuilt PolyDecomp adapter (single-car only)")
     args = parser.parse_args()
+    if args.bundled and (sys.platform != "darwin" or platform.machine() != "arm64"):
+        parser.error("--bundled requires an Apple Silicon Mac")
+    fast = bool(args.decomp or args.bundled)
     if args.pairs < 2 or args.pairs % 2:
         parser.error("use a positive even number of pairs")
     with TemporaryDirectory(prefix="polysim-") as tmp:
         base = Path(tmp)
         revisions = REVISIONS.copy()
-        if args.decomp:
+        if fast:
             revisions["Yann1s2/polysim-fast"] = check_output(
                 ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
         original, fork = [
@@ -182,7 +188,12 @@ def main():
         if not local.exists():
             local = next((working_dir / "target/release/build").glob("polysim-*/out/polytrack-0.6.3.wasm"))
         copyfile(local, working_dir / "physics.wasm")
-        report(benchmark([original, fork], working_dir, args.pairs, revisions, bool(args.decomp)))
+        result = benchmark([original, fork], working_dir, args.pairs, revisions, fast)
+        if args.bundled:
+            result["runtime_sha256"] = sha256(
+                (working_dir / "runtime/macos-arm64/libpolysim_runtime.a").read_bytes()
+            ).hexdigest()
+        report(result)
 
 
 if __name__ == "__main__":

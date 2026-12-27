@@ -2,10 +2,7 @@
 use std::time::Instant;
 
 use anyhow::{Result, ensure};
-#[cfg(polysim_decomp)]
-use polysim::physics::DecompPhysics as DrivePhysics;
-#[cfg(not(polysim_decomp))]
-use polysim::physics::NativePhysics as DrivePhysics;
+use polysim::physics::DrivePhysics;
 use polysim::simulation::{PlayerController, PreparedTrack, SimulationWorker};
 
 fn main() -> Result<()> {
@@ -21,6 +18,11 @@ fn main() -> Result<()> {
         },
     )?;
 
+    let engine = if cfg!(polysim_decomp) {
+        "optimized C++"
+    } else {
+        "native Rust"
+    };
     let start = Instant::now();
     for tick in 1..=7_000 {
         let state = sim.update_car(0)?;
@@ -31,7 +33,7 @@ fn main() -> Result<()> {
                 "unexpected finish at {tick}"
             );
             println!(
-                "Winter Sprint · {tick} ticks · {:.3} s in game · {ms:.2} ms wall time · {:.1} km/h at finish",
+                "Winter Sprint · {engine} · {tick} ticks · {:.3} s in game · {ms:.2} ms wall time · {:.1} km/h at finish",
                 f64::from(finish) / 1_000.0,
                 state.speed_kmh
             );

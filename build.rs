@@ -34,6 +34,9 @@ fn main() {
             _ => panic!("local adapter requires macOS or Linux"),
         };
         println!("cargo:rustc-link-lib={cpp}");
+    } else {
+        #[cfg(feature = "bundled")]
+        link_bundled_runtime();
     }
 
     println!("cargo:rerun-if-changed=build.rs");
@@ -46,6 +49,32 @@ fn main() {
     let wasm = build_native(wasm);
     // Examples and parity tests can reuse the same file with Wasmtime.
     println!("cargo:rustc-env=POLYSIM_BUILD_WASM={}", wasm.display());
+}
+
+// Only select this archive for the Rust target it was built for. A developer
+// checkout provided via POLYSIM_DECOMP_LIB above always takes precedence.
+#[cfg(feature = "bundled")]
+fn link_bundled_runtime() {
+    use sha2::{Digest, Sha256};
+
+    if env::var("TARGET").as_deref() != Ok("aarch64-apple-darwin") {
+        return;
+    }
+    let dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("runtime/macos-arm64");
+    let archive = dir.join("libpolysim_runtime.a");
+    println!("cargo:rerun-if-changed={}", archive.display());
+    let bytes = std::fs::read(&archive).expect(
+        "missing runtime/macos-arm64/libpolysim_runtime.a, restore it or use --no-default-features --features native",
+    );
+    assert_eq!(
+        format!("{:x}", Sha256::digest(bytes)),
+        "cff563f008900d91f3ec0a4b88dcfbd0a55b3c0da3cd29b6f705eb267ad209ad",
+        "unexpected PolySim runtime, restore the checked-in library before linking"
+    );
+    println!("cargo:rustc-cfg=polysim_decomp");
+    println!("cargo:rustc-link-search=native={}", dir.display());
+    println!("cargo:rustc-link-lib=static=polysim_runtime");
+    println!("cargo:rustc-link-lib=c++");
 }
 
 #[cfg(feature = "native")]

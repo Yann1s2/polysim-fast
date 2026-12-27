@@ -2,10 +2,7 @@
 //! node tools/reference.mjs <game-directory> --validation.
 #![cfg(feature = "native")]
 
-#[cfg(polysim_decomp)]
-use polysim::physics::DecompPhysics as DrivePhysics;
-#[cfg(not(polysim_decomp))]
-use polysim::physics::NativePhysics as DrivePhysics;
+use polysim::physics::DrivePhysics;
 
 use polysim::simulation::{PlayerController, PreparedTrack, SimulationWorker};
 use sha2::{Digest, Sha256};

@@ -37,7 +37,10 @@ name = "compare"
 required-features = ["native", "wasmtime-backend"]
 
 [features]
-default = ["native"]
+default = ["native", "bundled"]
+# On macOS arm64, select the checked-in static runtime for single-car examples.
+# Other targets use the ordinary Rust implementation.
+bundled = ["native"]
 native = ["dep:wasmparser", "dep:sha2", "dep:ureq"]
 wasmtime-backend = ["dep:wasmtime", "dep:sha2"]
 
