@@ -1,7 +1,14 @@
 ![PolySim — three open-wheel cars entering a banked turn](docs/polysim.webp)
 
+# PolySim Fast
+
+With **PolyDecomp** enabled, PolySim Fast ran single-car replays **nearly four times as fast as [the original PolySim](https://github.com/SpideyZac/polysim/tree/7266c446730196543bcd6336d671b3bdd613dbbc)**.
+
+Across six PolyTrack drives on an Apple M2, we measured a **3.95× speedup**. That’s about a quarter of the computing time for the same drive.
+
+On Winter Sprint, both versions crossed the finish line at **3.623 seconds** in the game. Simulating that drive took **14.68 ms** with the original PolySim and **3.45 ms** with PolyDecomp.
+
 <p align="center">
-  <strong>Replay PolyTrack in Rust, one millisecond at a time.</strong><br>
   <a href="#first-drive">First drive</a> ·
   <a href="#read-a-replay">Replay telemetry</a> ·
   <a href="#compare-two-turns-in-rust">Rust example</a> ·
@@ -9,16 +16,14 @@
   <a href="docs/single-car.md#verify-the-outputs">Replay checks</a>
 </p>
 
-# 3.95× replay speed with PolyDecomp
-
-On an Apple M2, the **optional Rust + C++ build** ran six single-car drives **3.95×** as fast as [SpideyZac’s original PolySim](https://github.com/SpideyZac/polysim/tree/7266c446730196543bcd6336d671b3bdd613dbbc). It won all **192 measured pairs** on one thread. Winter Sprint still takes **3.623 seconds** in the game. The M2 simulated it in **3.45 ms**.
-
 - **[Native Rust](#first-drive)** is the default. It supports snapshots and parallel input search. The [earlier benchmark](docs/performance.md#original-polysim-vs-this-fork) measured **1.59×**.
-- **[PolyDecomp](docs/single-car.md#run-a-drive)** is the faster option for one car. It needs access to a separate private repository. It runs locally and does not support snapshots.
+- **[PolyDecomp](docs/single-car.md#run-a-drive)** is the optional Rust + C++ build used for the **3.95×** result. It needs access to a separate private repository. It runs locally and does not support snapshots.
 
 <a id="trust-me-bro-benchmarks"></a>
 
 ## Single-car benchmarks
+
+Both versions used one CPU thread. The PolyDecomp build finished faster in **all 192 paired runs** across six drives.
 
 | Drive | Original | With PolyDecomp | Speedup |
 | --- | ---: | ---: | ---: |
@@ -29,7 +34,7 @@ On an Apple M2, the **optional Rust + C++ build** ran six single-car drives **3.
 | High Bank, oblique impact | 51.68 ms | 14.26 ms | **3.62×** |
 | Ramp Gap to finish | 22.36 ms | 5.34 ms | **4.19×** |
 
-Each row shows median times and the median of 32 paired ratios. The headline is the geometric mean of the six ratios. Desert Ridge is excluded because the original simulator diverges from the game at tick 7,834. The 5× goal is still open.
+Each row shows median times and the median of 32 paired ratios. The **3.95×** figure is the geometric mean of the six ratios. Desert Ridge is excluded because the original simulator diverges from the game at tick 7,834. The 5× goal is still open.
 
 [Run the benchmark](docs/single-car.md#single-car-results) · [Raw timings](docs/single-car-release.json) · [Physics checks](docs/single-car.md#verify-the-outputs)
 
