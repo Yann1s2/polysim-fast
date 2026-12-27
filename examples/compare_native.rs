@@ -5,10 +5,11 @@ mod replays;
 use std::io::{self, BufRead, Write};
 
 use anyhow::{Result, bail};
-use polysim::{
-    physics::NativePhysics,
-    simulation::{PlayerController, PreparedTrack},
-};
+#[cfg(polysim_decomp)]
+use polysim::physics::DecompPhysics as DrivePhysics;
+#[cfg(not(polysim_decomp))]
+use polysim::physics::NativePhysics as DrivePhysics;
+use polysim::simulation::{PlayerController, PreparedTrack};
 use sha2::{Digest, Sha256};
 
 fn main() -> Result<()> {
@@ -33,7 +34,7 @@ fn main() -> Result<()> {
             vec![forward; ticks]
         };
         let track = PreparedTrack::from_export_string(code.trim())?;
-        let mut sim = replays::worker(NativePhysics::new()?, track)?;
+        let mut sim = replays::worker(DrivePhysics::new()?, track)?;
         // Verify even the unused output bytes once, outside the timed loop.
         let mut hash = Sha256::new();
         for &input in &inputs {

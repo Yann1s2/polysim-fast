@@ -1,15 +1,16 @@
-//! Drive from start to finish in one native Rust worker.
+//! Drive from start to finish in one native worker.
 use std::time::Instant;
 
 use anyhow::{Result, ensure};
-use polysim::{
-    physics::NativePhysics,
-    simulation::{PlayerController, PreparedTrack, SimulationWorker},
-};
+#[cfg(polysim_decomp)]
+use polysim::physics::DecompPhysics as DrivePhysics;
+#[cfg(not(polysim_decomp))]
+use polysim::physics::NativePhysics as DrivePhysics;
+use polysim::simulation::{PlayerController, PreparedTrack, SimulationWorker};
 
 fn main() -> Result<()> {
     let track = PreparedTrack::from_export_string(include_str!("winter-sprint.txt").trim())?;
-    let mut sim = SimulationWorker::new(NativePhysics::new()?, track)?;
+    let mut sim = SimulationWorker::new(DrivePhysics::new()?, track)?;
     sim.init()?;
     sim.create_car(0)?;
     sim.set_car_controls(

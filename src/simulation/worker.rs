@@ -149,9 +149,7 @@ impl SimulationWorker {
         prepared: PreparedTrack,
     ) -> anyhow::Result<Self> {
         let mut physics = physics.into();
-        let state_buffer_ptr = physics
-            .alloc_bytes(&[0u8; 227])
-            .context("allocate shared car state buffer")?;
+        let state_buffer_ptr = physics.allocate_state()?;
 
         Ok(Self {
             physics,
@@ -175,6 +173,12 @@ impl SimulationWorker {
     pub fn init(&mut self) -> anyhow::Result<()> {
         if self.initialized {
             bail!("worker already initialized");
+        }
+        #[cfg(polysim_decomp)]
+        if let Some(sim) = self.physics.decomp() {
+            sim.init()?;
+            self.initialized = true;
+            return Ok(());
         }
         let asset_data = assets();
 
@@ -297,6 +301,18 @@ impl SimulationWorker {
 
     /// Create the physics model at the track's start position.
     fn spawn_car_model(&mut self, car_id: u32) -> anyhow::Result<()> {
+        #[cfg(polysim_decomp)]
+        if let Some(sim) = self.physics.decomp() {
+            let track = &self.prepared.data;
+            return sim.spawn(
+                car_id,
+                &track.mountain.vertices,
+                &track.mountain.offset,
+                &track.track_bytes,
+                &track.start.position,
+                &track.start.quaternion,
+            );
+        }
         // Match simulation_worker.bundle.js exactly: mountain and track are
         // allocated immediately before createCarModel and freed immediately
         // afterwards. Allocation order can affect Bullet's internal pointer-

@@ -6,6 +6,36 @@ use std::{env, path::PathBuf};
 mod codegen;
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(polysim_decomp)");
+    println!("cargo:rerun-if-env-changed=POLYSIM_DECOMP_LIB");
+    if let Some(dir) = std::env::var_os("POLYSIM_DECOMP_LIB") {
+        let path = std::path::PathBuf::from(dir);
+        assert!(
+            path.is_absolute(),
+            "use an absolute path to the local adapter libraries"
+        );
+        assert_eq!(std::env::var("CARGO_CFG_TARGET_ENDIAN").unwrap(), "little");
+        println!("cargo:rustc-cfg=polysim_decomp");
+        println!("cargo:rustc-link-search=native={}", path.display());
+        for lib in [
+            "polysim_adapter",
+            "polytrack_physics",
+            "pt_bullet",
+            "pt_detmath",
+        ] {
+            let file = path.join(format!("lib{lib}.a"));
+            assert!(file.is_file(), "missing {}", file.display());
+            println!("cargo:rerun-if-changed={}", file.display());
+            println!("cargo:rustc-link-lib=static:-bundle={lib}");
+        }
+        let cpp = match std::env::var("CARGO_CFG_TARGET_OS").unwrap().as_str() {
+            "macos" => "c++",
+            "linux" => "stdc++",
+            _ => panic!("local adapter requires macOS or Linux"),
+        };
+        println!("cargo:rustc-link-lib={cpp}");
+    }
+
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=codegen");
     println!("cargo:rerun-if-env-changed=POLYSIM_WASM");
