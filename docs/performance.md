@@ -1,5 +1,53 @@
 # Native physics and single-car performance
 
+## Original PolySim vs this fork
+
+We ran [SpideyZac/polysim at `7266c44`](https://github.com/SpideyZac/polysim/tree/7266c446730196543bcd6336d671b3bdd613dbbc) and [Yann1s2/polysim-fast at `978931b`](https://github.com/Yann1s2/polysim-fast/tree/978931b9bf51399462dd1a880ee7abdf09759d8b) on an Apple M2 with macOS 27.2 and Rust 1.97.1. The original runs Wasmtime 47.0.3. The fork translates the same [physics module](#replay-checks) to native Rust at build time.
+
+**1.59× the single-car replay speed** across six comparable drives. The fork finished first in all 192 measured pairs. These numbers describe a warm simulation loop on this machine. Building the library, loading a level and rendering graphics are outside the measurement.
+
+| Drive (ticks) | Original (ms) | Fork (ms) | Ratio |
+| --- | ---: | ---: | ---: |
+| Winter Sprint to finish (3,623) | 15.22 | 9.67 | **1.57×** |
+| Summer 1, full throttle (1,000) | 3.93 | 2.48 | **1.60×** |
+| Summer 1, barrier contact (14,500) | 129.96 | 81.49 | **1.60×** |
+| Summer 1, mixed controls (26,000) | 229.98 | 138.38 | **1.65×** |
+| High Bank, oblique impact (4,000) | 54.39 | 33.20 | **1.63×** |
+| Ramp Gap to finish (5,989) | 23.58 | 15.64 | **1.51×** |
+| Desert Ridge, mountain contact (14,000) | — | — | — |
+
+**Why the empty row?** On Desert Ridge the first differing byte appeared in update 7,834. The fork’s first-run digest matches the [0.6.3 reference test](../tests/support/traces.rs). We kept both digests in the [raw results](upstream.json) and skipped the timing because the cars were no longer doing identical work.
+
+### Two extra tests
+
+| Work on Summer 1 | Original | This fork | Speedup |
+| --- | ---: | ---: | ---: |
+| 16 cars × 500 ticks | 33.28 ms | 20.13 ms | **1.63×** |
+| 4,096 track clones and drops | 3.322 ms | 0.0173 ms | **187.29×** |
+
+The grid follows [SpideyZac’s multi-car workload](https://github.com/SpideyZac/polysim/blob/7266c446730196543bcd6336d671b3bdd613dbbc/benches/sim.rs). One worker updates all 16 cars in order. Every car waits 11 ticks before accelerating. All 8,000 raw updates matched. As with the single-car tests, we reset the cars outside the timer.
+
+For the second test we prepare the track once and time a batch of 4,096 calls to `PreparedTrack::clone()`, dropping each copy immediately. The original duplicates the track buffers. The fork increments and decrements an `Arc` reference count. This measures the cost of sharing a prepared track between workers. No car moves during this test.
+
+### Reproduce the comparison
+
+From the repository root, with Git, Rust and Python 3.9 or newer installed, run
+
+```sh
+python3 tools/benchmark_upstream.py --pairs 32 > comparison.json
+```
+
+The [runner](../tools/benchmark_upstream.py) checks out both pinned revisions in temporary directories. It uses local Git history when available and fetches missing revisions from GitHub. The fork’s normal build supplies the verified module for both engines. To use a local copy, set `POLYSIM_WASM` to its absolute path. The first build may take several minutes.
+
+1. Build the same [Rust driver](../tools/upstream.rs) twice with `cargo build --locked --release`. Both projects enable LTO, one codegen unit and `target-cpu=native`. Each retains its own lockfile and release settings, including the original’s abort-on-panic policy and the fork’s default unwinding.
+2. Before timing, compare all 227 bytes returned by `update_car_raw` at every tick, first on a fresh worker and again after a complete drive and reset. The output buffer can retain trailing bytes, so compare each run with its counterpart. Recheck the warm trace after timing.
+3. Keep both processes open. Discard four warm-up pairs per workload, then measure 32 pairs, alternating which version runs first. Only one engine drives at a time. Every timed tick sets the controls and decodes the state with `update_car`. The timer excludes resets, process communication and output verification.
+4. Take the median elapsed time for each version. For speedup, divide original time by fork time **within each pair**, then take the median of those ratios. That can differ slightly from dividing the two displayed medians. The headline is the geometric mean of the six single-car ratios, giving each drive equal weight.
+
+The [raw JSON](upstream.json) lists each pair in nanoseconds, original first regardless of run order. It also includes the commit IDs, trace hashes, win counts and unrounded results.
+
+## How the native build works
+
 The default `native` feature translates all 549 functions from the verified 0.6.3 module to Rust during the build. The [translator](../codegen) emits typed control flow, wrapping integer arithmetic, little-endian memory operations and typed function tables. [Nine Rust callbacks](../src/physics/native.rs) implement the headless host interface. The executable has no WASM interpreter or JIT.
 
 The original memory layout keeps pointer-based ordering and snapshots reproducible. [Grouped bounds checks](../codegen/spans.rs) cover accesses sharing a base address within straight-line code. The collision paths use the original floating-point operation order and tie rules.

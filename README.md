@@ -5,13 +5,30 @@
   <a href="#first-drive">First drive</a> ·
   <a href="#read-a-replay">Replay telemetry</a> ·
   <a href="#compare-two-turns-in-rust">Rust example</a> ·
-  <a href="docs/performance.md">Benchmarks</a> ·
+  <a href="#trust-me-bro-benchmarks">Benchmarks</a> ·
   <a href="docs/performance.md#replay-checks">Replay checks</a>
 </p>
 
-How much speed do you gain by turning **25 milliseconds earlier** on Summer 1? With PolySim you can drive to the corner once, save the car’s state and try both turns from the same point. In the [example below](#compare-two-turns-in-rust), the difference is just **0.03 km/h** after 2.5 seconds.
+# 1.59× faster replays
 
-A single [PolyTrack](https://kodub.itch.io/polytrack) run uses one CPU thread. To explore more racing lines, share a snapshot across several workers. Each worker runs its own copy of the physics without opening a browser or drawing the track.
+On an **Apple M2**, this fork beat [SpideyZac’s original PolySim](https://github.com/SpideyZac/polysim/tree/7266c446730196543bcd6336d671b3bdd613dbbc) in **192 of 192** single-car comparisons. The 1.59× speedup is the geometric mean across six drives with byte-identical physics output. Each ran on one thread.
+
+## Trust me, bro benchmarks
+
+| Test | Original (ms) | Fork (ms) | Ratio |
+| --- | ---: | ---: | ---: |
+| Winter Sprint | 15.22 | 9.67 | **1.57×** |
+| Brake with the wall | 129.96 | 81.49 | **1.60×** |
+| Steer, brake, panic, reset | 229.98 | 138.38 | **1.65×** |
+| 16 cars, one brain cell | 33.28 | 20.13 | **1.63×** |
+
+**Time saved on the track?** Exactly 0.000 seconds. Both versions finished Winter Sprint in 3.623 s. Only the CPU set a personal best.
+
+**We almost put 187× in the headline.** Then we remembered that cloning a track 4,096 times is a terrible way to win a race. The original copies the buffers. This fork shares them. The headline excludes both this test and the 16-car grid.
+
+Each time is a median of 32 runs. Speedups use the median of the paired ratios. We excluded Desert Ridge because the physics outputs diverged at tick 7,834.
+
+[Full results and method](docs/performance.md#original-polysim-vs-this-fork) · [Raw timings](docs/upstream.json) · [Run it yourself](docs/performance.md#reproduce-the-comparison)
 
 ## First drive
 
@@ -47,7 +64,7 @@ This [ten-second test drive](tests/physics.rs) records 10,000 updates. The input
 
 ## Compare two turns in Rust
 
-Run the [two-turn comparison](examples/turns.rs) with the bundled Summer 1 track.
+How much speed do you gain by turning **25 milliseconds earlier** on Summer 1? Run the [two-turn comparison](examples/turns.rs) to drive to the corner once, save the car’s state and try both turns from the same point.
 
 ```sh
 cargo run --locked --release --example turns
@@ -97,7 +114,7 @@ Turn at 1050 ms → 156.42 km/h
 
 ### Try 16 timings in parallel
 
-Back in the PolySim checkout, run the [search example](examples/search.rs).
+The [search example](examples/search.rs) shares the same snapshot across several workers. Each runs its own copy of the physics without opening a browser or drawing the track.
 
 ```sh
 cargo run --locked --release --example search
@@ -126,7 +143,7 @@ polysim = { git = "https://github.com/Yann1s2/polysim-fast.git" }
 
 To drive your own track, replace `include_str!("summer1.txt")` in the example with your PolyTrack export string or `std::fs::read_to_string("track.txt")?`.
 
-## Speed and accuracy
+## Earlier builds and replay accuracy
 
 On an Apple M2, the collision changes reduced median CPU time by about **24% on Winter Sprint** and **20% during sustained barrier contact on Summer 1** compared with the [previous native build](https://github.com/Yann1s2/polysim-fast/commit/8f22080). The [single-car benchmarks](docs/performance.md#benchmark-a-single-car) report elapsed time and CPU time separately, with [raw measurements](docs/single-car.json) for all seven drives.
 
