@@ -1,4 +1,4 @@
-![PolySim — three open-wheel cars entering a banked turn](docs/polysim.webp)
+![PolySim+ — an orange PolyTrack car leads a cyan and a purple car through a banked forest turn at sunset](docs/polysim.webp)
 
 # PolySim Fast · 4.02× as fast as the original PolySim
 
