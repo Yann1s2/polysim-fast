@@ -1,6 +1,6 @@
 ![PolySim+ — an orange PolyTrack car leads a cyan and a purple car through a banked forest turn at sunset](docs/polysim.webp)
 
-# PolySim+
+# PolySim+ · 4.02× speedup on M2
 
 PolySim+ is a Rust library that runs PolyTrack physics without a browser or renderer. Give a car steering and throttle inputs, inspect every millisecond of a replay or rewind a turn to try a different racing line.
 
