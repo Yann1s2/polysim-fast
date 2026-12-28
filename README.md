@@ -1,6 +1,6 @@
 ![PolySim+ — an orange PolyTrack car leads a cyan and a purple car through a banked forest turn at sunset](docs/polysim.webp)
 
-# PolySim+ · 4.02× speedup on M2
+# PolySim+ · 4.02× speedup
 
 PolySim+ is a Rust library that runs PolyTrack physics without a browser or renderer. Give a car steering and throttle inputs, inspect every millisecond of a replay or rewind a turn to try a different racing line.
 
@@ -8,7 +8,30 @@ On an Apple M2, the bundled engine took **about a quarter of the time** [SpideyZ
 
 Winter Sprint went from **14.41 ms** to **3.34 ms** of compute time. Both cars crossed the line at 3.623 seconds. Your leaderboard gain? **0.000 seconds.** Sorry, speedrunners.
 
-[First drive](#first-drive) · [Your project](#use-polysim-in-another-project) · [Trust me, bro benchmarks](#trust-me-bro-benchmarks) · [What got faster](#what-got-faster) · [Replay telemetry](#read-a-replay) · [Rust example](#compare-two-turns-in-rust) · [API](docs/api.md) · [AI agents](AGENTS.md) · [Help](#troubleshooting)
+[Trust me, bro benchmarks](#trust-me-bro-benchmarks) · [First drive](#first-drive) · [Your project](#use-polysim-in-another-project) · [What got faster](#what-got-faster) · [Replay telemetry](#read-a-replay) · [Rust example](#compare-two-turns-in-rust) · [API](docs/api.md) · [AI agents](AGENTS.md) · [Help](#troubleshooting)
+
+<a id="single-car-benchmarks"></a>
+
+## Trust me, bro benchmarks
+
+PolySim+ used less compute time in **all 192 pairs**. We ran one car on one Apple M2 CPU thread. With identical inputs, both versions returned the same 227 bytes at every tick. [Raw timings](docs/bundled-release.json) · [Reproduce the benchmark](docs/single-car.md#single-car-results)
+
+![Median compute time for one second of driving. PolySim+ needs less time on all six drives. High Bank drops from 12.99 ms to 3.55 ms.](docs/replay-times.svg)
+
+The graph scales each replay’s median time to **1,000 ticks**, one second of driving. On High Bank, PolySim+ saves **9.44 ms** per simulated second, the largest gap of the six. The table shows times for the **full replays**.
+
+| Drive | Original PolySim | PolySim+ | Speedup |
+| --- | ---: | ---: | ---: |
+| Winter Sprint | 14.41 ms | 3.34 ms | **4.31×** |
+| Summer 1, full throttle | 3.75 ms | 0.84 ms | **4.45×** |
+| Summer 1, barrier contact | 124.20 ms | 39.88 ms | **3.17×** |
+| Summer 1, mixed controls | 211.16 ms | 47.76 ms | **4.44×** |
+| High Bank | 51.96 ms | 14.21 ms | **3.66×** |
+| Ramp Gap | 25.03 ms | 5.85 ms | **4.27×** |
+
+Each row shows median times and the median of 32 paired speedups. The headline is the geometric mean of the six speedups. Desert Ridge sits this one out because original PolySim diverges from the game at tick 7,834. The [Rust-only benchmark](docs/performance.md#original-polysim-vs-this-fork) measured **1.59×** on the same six drives.
+
+**How much does tuning PolyDecomp help?** Our build ran seven single-car drives **2.67×** as fast as stock PolyDecomp through the same Rust driver. On PolyDecomp’s own 220,000-step C++ test, including setup and output checks, it was **1.30×** as fast. [Methods and raw results](docs/single-car.md#against-stock-polydecomp)
 
 ## First drive
 
@@ -85,25 +108,6 @@ The [five sample tracks](src/tracks.rs) ship with the library. You can also copy
 
 </details>
 
-<a id="single-car-benchmarks"></a>
-
-## Trust me, bro benchmarks
-
-We did bring [the receipts](docs/bundled-release.json). One car, one CPU thread, 32 pairs per drive. Both versions got the same inputs and returned the same 227 bytes at every tick.
-
-| Drive | Original PolySim | PolySim Fast | Speedup |
-| --- | ---: | ---: | ---: |
-| Winter Sprint | 14.41 ms | 3.34 ms | **4.31×** |
-| Summer 1, full throttle | 3.75 ms | 0.84 ms | **4.45×** |
-| Summer 1, barrier contact | 124.20 ms | 39.88 ms | **3.17×** |
-| Summer 1, mixed controls | 211.16 ms | 47.76 ms | **4.44×** |
-| High Bank | 51.96 ms | 14.21 ms | **3.66×** |
-| Ramp Gap | 25.03 ms | 5.85 ms | **4.27×** |
-
-Each row shows median times and the median of 32 paired speedups. The headline is the geometric mean of the six speedups. Desert Ridge sits this one out because original PolySim diverges from the game at tick 7,834. The [Rust-only benchmark](docs/performance.md#original-polysim-vs-this-fork) measured **1.59×** on the same six drives.
-
-**How much does tuning PolyDecomp help?** Our build ran seven single-car drives **2.67×** as fast as stock PolyDecomp through the same Rust driver. On PolyDecomp’s own 220,000-step C++ test, including setup and output checks, it was **1.30×** as fast. [Methods and raw results](docs/single-car.md#against-stock-polydecomp)
-
 ## What got faster
 
 - **Four wheels, one search.** The wheels can now search the track together. Each wheel still checks its own triangles in the original order.
@@ -122,11 +126,9 @@ The bundled C++ runtime serializes physics calls within one process and does not
 
 ## Read a replay
 
-![Summer 1 speed over ten seconds. The car peaks at 209.6 km/h, returns to rest twice and ends at 109.7 km/h.](docs/summer1.svg)
+In the [Summer 1 telemetry test](tests/physics.rs), the car reaches **209.6 km/h at 3.673 s** and falls to 172.7 km/h one tick later. The driver is still on the throttle. Braking starts **226 ms later**.
 
-Look at the first drop in speed. The car reaches **209.6 km/h at 3.673 s** and falls to 172.7 km/h one tick later. The driver is still on the throttle. Braking starts **226 ms later**.
-
-This [ten-second test drive](tests/physics.rs) records 10,000 updates. The input sequence explains why the trace falls all the way to zero twice.
+The ten-second test covers 10,000 updates. Two different reset commands bring the car back to rest.
 
 | Time | What happens |
 | --- | --- |
@@ -244,3 +246,5 @@ On five tracks, both engines matched all **227 bytes** of the original 0.6.3 wor
 [SpideyZac](https://github.com/SpideyZac) created [PolySim](https://github.com/SpideyZac/polysim) and the PolyDecomp engine behind the Apple Silicon runtime. [Kodub](https://www.kodub.com/) created [PolyTrack](https://kodub.itch.io/polytrack). This fork is unofficial.
 
 [Apache 2.0 for PolySim](LICENSE) · [Native runtime notices](runtime/THIRD_PARTY_NOTICES.md) · [Demo notices](runtime/RUST_NOTICES.txt)
+
+![A violet PolyTrack car follows the cyan and orange cars around a bend towards the setting sun](docs/last-light.webp)

@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="502" viewBox="0 0 1120 502" role="img" aria-labelledby="title desc">
+  <title id="title">Compute time per second of simulated driving</title>
+  <desc id="desc">Each line connects the original PolySim median in black to the PolySim+ median in orange. Lower is faster. Times in milliseconds on one Apple M2 thread.</desc>
+  <rect width="1120" height="502" fill="#f5f4ee"/>
+  <g font-family="Helvetica Neue, Helvetica, Arial, sans-serif" fill="#121417" font-size="21">
+    <text x="40" y="55" font-size="32" font-weight="700" letter-spacing="-0.9">Time to simulate one second</text>
+    <text x="41" y="88" fill="#515651">Median compute time in milliseconds · Lower is faster</text>
+    <circle cx="727" cy="53" r="9"/>
+    <text x="746" y="60" font-weight="600">Original PolySim</text>
+    <circle cx="959" cy="53" r="9" fill="#ef5a16"/>
+    <text x="978" y="60" font-weight="600">PolySim+</text>
+    <path d="M84 410H1080" stroke="#898b85"/>
+    <text x="65" y="417" text-anchor="end" fill="#595f5e">0</text>
+    <path d="M84 347H1080" stroke="#dcddd6"/>
+    <text x="65" y="354" text-anchor="end" fill="#595f5e">3</text>
+    <path d="M84 284H1080" stroke="#dcddd6"/>
+    <text x="65" y="291" text-anchor="end" fill="#595f5e">6</text>
+    <path d="M84 221H1080" stroke="#dcddd6"/>
+    <text x="65" y="228" text-anchor="end" fill="#595f5e">9</text>
+    <path d="M84 158H1080" stroke="#dcddd6"/>
+    <text x="65" y="165" text-anchor="end" fill="#595f5e">12</text>
+    <g transform="translate(167 0)">
+      <title>Winter Sprint · 3.98 ms to 0.92 ms</title>
+      <path d="M-26 326.49V390.62" stroke="#121417" stroke-width="17" stroke-linecap="round"/>
+      <circle cx="-26" cy="390.62" r="10.5" fill="#ef5a16" stroke="#f5f4ee" stroke-width="3"/>
+      <g font-size="23" font-weight="700" stroke="#f5f4ee" stroke-width="5" paint-order="stroke">
+        <text x="-5" y="334.49">3.98</text>
+        <text x="-5" y="398.62" fill="#b43b08">0.92</text>
+      </g>
+      <text y="448" text-anchor="middle" font-weight="600">Winter Sprint</text>
+    </g>
+    <g transform="translate(333 0)">
+      <title>Summer 1 Full throttle · 3.75 ms to 0.84 ms</title>
+      <path d="M-26 331.21V392.33" stroke="#121417" stroke-width="17" stroke-linecap="round"/>
+      <circle cx="-26" cy="392.33" r="10.5" fill="#ef5a16" stroke="#f5f4ee" stroke-width="3"/>
+      <g font-size="23" font-weight="700" stroke="#f5f4ee" stroke-width="5" paint-order="stroke">
+        <text x="-5" y="339.21">3.75</text>
+        <text x="-5" y="400.33" fill="#b43b08">0.84</text>
+      </g>
+      <text y="448" text-anchor="middle" font-weight="600">Summer 1</text>
+      <text y="476" font-size="19" text-anchor="middle" fill="#515651">Full throttle</text>
+    </g>
+    <g transform="translate(499 0)">
+      <title>Summer 1 Barrier contact · 8.57 ms to 2.75 ms</title>
+      <path d="M-26 230.12V352.25" stroke="#121417" stroke-width="17" stroke-linecap="round"/>
+      <circle cx="-26" cy="352.25" r="10.5" fill="#ef5a16" stroke="#f5f4ee" stroke-width="3"/>
+      <g font-size="23" font-weight="700" stroke="#f5f4ee" stroke-width="5" paint-order="stroke">
+        <text x="-5" y="238.12">8.57</text>
+        <text x="-5" y="360.25" fill="#b43b08">2.75</text>
+      </g>
+      <text y="448" text-anchor="middle" font-weight="600">Summer 1</text>
+      <text y="476" font-size="19" text-anchor="middle" fill="#515651">Barrier contact</text>
+    </g>
+    <g transform="translate(665 0)">
+      <title>Summer 1 Mixed controls · 8.12 ms to 1.84 ms</title>
+      <path d="M-26 239.45V371.43" stroke="#121417" stroke-width="17" stroke-linecap="round"/>
+      <circle cx="-26" cy="371.43" r="10.5" fill="#ef5a16" stroke="#f5f4ee" stroke-width="3"/>
+      <g font-size="23" font-weight="700" stroke="#f5f4ee" stroke-width="5" paint-order="stroke">
+        <text x="-5" y="247.45">8.12</text>
+        <text x="-5" y="379.43" fill="#b43b08">1.84</text>
+      </g>
+      <text y="448" text-anchor="middle" font-weight="600">Summer 1</text>
+      <text y="476" font-size="19" text-anchor="middle" fill="#515651">Mixed controls</text>
+    </g>
+    <g transform="translate(831 0)">
+      <title>High Bank · 12.99 ms to 3.55 ms</title>
+      <path d="M-26 137.20V335.38" stroke="#121417" stroke-width="17" stroke-linecap="round"/>
+      <circle cx="-26" cy="335.38" r="10.5" fill="#ef5a16" stroke="#f5f4ee" stroke-width="3"/>
+      <g font-size="23" font-weight="700" stroke="#f5f4ee" stroke-width="5" paint-order="stroke">
+        <text x="-5" y="145.20">12.99</text>
+        <text x="-5" y="343.38" fill="#b43b08">3.55</text>
+      </g>
+      <text y="448" text-anchor="middle" font-weight="600">High Bank</text>
+    </g>
+    <g transform="translate(997 0)">
+      <title>Ramp Gap · 4.18 ms to 0.98 ms</title>
+      <path d="M-26 322.24V389.49" stroke="#121417" stroke-width="17" stroke-linecap="round"/>
+      <circle cx="-26" cy="389.49" r="10.5" fill="#ef5a16" stroke="#f5f4ee" stroke-width="3"/>
+      <g font-size="23" font-weight="700" stroke="#f5f4ee" stroke-width="5" paint-order="stroke">
+        <text x="-5" y="330.24">4.18</text>
+        <text x="-5" y="397.49" fill="#b43b08">0.98</text>
+      </g>
+      <text y="448" text-anchor="middle" font-weight="600">Ramp Gap</text>
+    </g>
+  </g>
+</svg>
