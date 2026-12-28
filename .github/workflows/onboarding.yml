@@ -9,10 +9,10 @@ on:
       macos_image:
         description: Apple Silicon image for this run
         type: choice
-        default: macos-15
+        default: macos-latest
         options:
-          - macos-15
           - macos-latest
+          - macos-15
 
 permissions:
   contents: read
@@ -28,7 +28,7 @@ jobs:
         os:
           - ubuntu-latest
           # Keep the packaged demo on ARM64. A manual run can use the other image.
-          - ${{ inputs.macos_image || 'macos-15' }}
+          - ${{ inputs.macos_image || 'macos-latest' }}
           - windows-latest
     env:
       PYTHON: ${{ matrix.os == 'windows-latest' && 'python' || 'python3' }}
@@ -46,10 +46,13 @@ jobs:
           rustc -Vv
           cargo --version
           ${{ env.PYTHON }} --version
-      - name: Run the packaged demo on Apple Silicon
+      - name: Configure the Apple Silicon target and run the packaged demo
         if: runner.os == 'macOS'
         run: |
           test "$(uname -m)" = arm64
+          # Keep target-cpu=native on the simulator. Host build dependencies
+          # such as ring need Darwin's default CPU features on virtual Macs.
+          echo "CARGO_BUILD_TARGET=aarch64-apple-darwin" >> "$GITHUB_ENV"
           ./drive
       - name: Check replays, including stress tests
         run: cargo test --locked --profile measure -- --include-ignored

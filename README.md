@@ -232,6 +232,7 @@ On five tracks, both engines matched all **227 bytes** of the original 0.6.3 wor
 | --- | --- |
 | Cargo is missing or the compiler is too old | Install [Rust](https://rustup.rs/), reopen the terminal and check `rustc --version` for 1.94 or later. With rustup, run `rustup update stable`. |
 | A compiler or linker is missing | Install Xcode Command Line Tools on macOS, the C++ build tools and Windows SDK on Windows, or a C toolchain on Linux. On Debian and Ubuntu the packages are `build-essential`, `git` and `cmake`. |
+| `ring` reports `MIN_STATIC_FEATURES` on an Apple Silicon VM | Run `export CARGO_BUILD_TARGET=aarch64-apple-darwin` in that terminal and retry. [Cargo](https://doc.rust-lang.org/cargo/reference/config.html#buildrustflags) then builds the host tools with the standard macOS CPU settings. |
 | The first build cannot fetch the physics module | Download the [0.6.3 module](https://app-polytrack.kodub.com/0.6.3/polytrack_physics.wasm) and set `POLYSIM_WASM` to its absolute path. Cargo verifies its hash. [Offline instructions](docs/performance.md#save-the-translation) |
 | A track fails to load | Use the plain v5 or v6 track export, remove surrounding whitespace with `code.trim()` and check for a start block. Try `polysim::tracks::WINTER_SPRINT` first. |
 | The car never finishes | Many tracks require steering. Check `finish_frames` on every `update_car` and cap the number of ticks, as in the [starter](starter/src/main.rs). |
