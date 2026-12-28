@@ -38,11 +38,13 @@ jobs:
           rustc -Vv
           cargo --version
           ${{ env.PYTHON }} --version
-      - name: Configure the Intel Mac target
+      - name: Prepare both Mac targets and fetch the physics module once
         if: runner.os == 'macOS'
         run: |
           test "$(uname -m)" = x86_64
           echo "CARGO_BUILD_TARGET=x86_64-apple-darwin" >> "$GITHUB_ENV"
+          bash .github/scripts/prepare-macos-physics.sh
+          rustup target add aarch64-apple-darwin
       - name: Check replays, including stress tests
         run: cargo test --locked --profile measure -- --include-ignored
       - name: Build and exercise an independent app with the README and sample programs
@@ -58,6 +60,5 @@ jobs:
           printf '%s  %s\n' "$expected" "$demo" | shasum -a 256 -c -
           codesign --verify --strict "$demo"
           lipo "$demo" -verify_arch arm64
-          rustup target add aarch64-apple-darwin
           cargo build --locked --profile measure --target aarch64-apple-darwin --tests --examples
           lipo target/aarch64-apple-darwin/measure/examples/drive -verify_arch arm64

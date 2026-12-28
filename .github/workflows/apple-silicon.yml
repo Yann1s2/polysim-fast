@@ -53,6 +53,8 @@ jobs:
           test "$(uname -m)" = arm64
           rustc -Vv
           ./drive
+      - name: Fetch the physics module once for replays and the consumer app
+        run: bash .github/scripts/prepare-macos-physics.sh
       - name: Check all replays, including the bundled C++ engine and stress tests
         run: cargo test --locked --profile measure -- --include-ignored
       - name: Exercise an independent app on Apple Silicon
