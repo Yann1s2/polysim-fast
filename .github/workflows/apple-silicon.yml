@@ -1,0 +1,59 @@
+name: Apple Silicon
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    # GitHub ignores path filters for tag pushes. Always exercise release tags.
+    paths: &native_paths
+      - '.cargo/**'
+      - 'Cargo.*'
+      - 'bridge/**'
+      - 'build.rs'
+      - 'codegen/**'
+      - 'drive'
+      - 'examples/**'
+      - 'runtime/macos-arm64/**'
+      - 'simulation_assets.bin'
+      - 'src/**'
+      - 'starter/**'
+      - 'tests/**'
+      - 'tools/check_onboarding.py'
+      - 'tools/package*.sh'
+  pull_request:
+    paths: *native_paths
+  workflow_dispatch:
+    inputs:
+      macos_image:
+        description: Apple Silicon image
+        type: choice
+        default: macos-latest
+        options:
+          - macos-latest
+          - macos-15
+          - xcode-27
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: Packaged demo, ARM64 replays and consumer app
+    runs-on: ${{ inputs.macos_image || 'macos-latest' }}
+    timeout-minutes: 25
+    env:
+      # Keep target-cpu=native on the simulator, away from host tools like ring.
+      CARGO_BUILD_TARGET: aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the packaged demo on Apple Silicon
+        run: |
+          test "$(uname -m)" = arm64
+          rustc -Vv
+          ./drive
+      - name: Check all replays, including the bundled C++ engine and stress tests
+        run: cargo test --locked --profile measure -- --include-ignored
+      - name: Exercise an independent app on Apple Silicon
+        run: python3 tools/check_onboarding.py

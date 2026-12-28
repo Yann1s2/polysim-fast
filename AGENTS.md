@@ -32,3 +32,9 @@ Winter Sprint should finish at tick 3,623. Turns should print 156.45 and 156.42 
 - For README, starter, example or API changes, run `python3 tools/check_onboarding.py` with Python 3.9+. This builds an isolated consumer against the working tree and exercises the documented programs. Use `--published` after publication to check the public Git dependency.
 - For physics changes, run `cargo test --locked --profile measure -- --include-ignored` and `cargo run --locked --profile measure --all-features --example compare -- --check`. The longer tests check recorded digests. [Reference worker instructions](docs/single-car.md#verify-the-outputs) explain direct byte comparisons.
 - Keep replay output and asset verification intact. Investigate unexpected digests before updating references. Keep benchmark numbers tied to the measured hardware, backend, inputs and revision. The [4.02× result](docs/single-car.md#single-car-results) covers six single-car replays on an M2.
+
+## Check GitHub Actions
+
+[Onboarding](.github/workflows/onboarding.yml) runs the replay suite and consumer app on Linux, Windows and Intel macOS. The Mac also verifies the packaged demo and cross-compiles the ARM64 tests and examples.
+
+[Apple Silicon](.github/workflows/apple-silicon.yml) runs the demo, the four additional C++ tests and the full onboarding suite natively for code, runtime and test changes and for version tags (`v*`). To check a specific revision when ARM64 runners are busy, use **Actions → Apple Silicon → Run workflow** and select an available image. For a local run on Apple Silicon, export `CARGO_BUILD_TARGET=aarch64-apple-darwin`, run `./drive`, then run the full replay and onboarding checks above.
