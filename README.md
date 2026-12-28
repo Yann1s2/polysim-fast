@@ -1,8 +1,8 @@
 ![PolySim+ — an orange PolyTrack car leads a cyan and a purple car through a banked forest turn at sunset](docs/polysim.webp)
 
-# PolySim Fast · 4.02× as fast as the original PolySim
+# PolySim+
 
-PolySim Fast is a Rust library that runs PolyTrack physics without a browser or renderer. Give a car steering and throttle inputs, inspect every millisecond of a replay or rewind a turn to try a different racing line.
+PolySim+ is a Rust library that runs PolyTrack physics without a browser or renderer. Give a car steering and throttle inputs, inspect every millisecond of a replay or rewind a turn to try a different racing line.
 
 On an Apple M2, the bundled engine took **about a quarter of the time** [SpideyZac’s original PolySim](https://github.com/SpideyZac/polysim/tree/7266c446730196543bcd6336d671b3bdd613dbbc) needed to simulate the same six single-car PolyTrack replays.
 
