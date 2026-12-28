@@ -11,7 +11,7 @@ case "$(uname -s)" in
   *) profdata=${LLVM_PROFDATA:-llvm-profdata} ;;
 esac
 configure_profile() {
-    set -- -S bridge -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    set -- -S runtime/bridge -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DPOLYDECOMP_DIR="$source_dir" -DPOLYSIM_TUNED=ON -DCMAKE_CXX_FLAGS="$1"
     if [ "$(uname -s)" = Darwin ]; then
         set -- "$@" "-DCMAKE_OSX_ARCHITECTURES=$(uname -m)"

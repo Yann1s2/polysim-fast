@@ -2,6 +2,7 @@
 name = "polysim"
 version = "1.0.1"
 edition = "2024"
+build = "src/build/main.rs"
 rust-version = "1.94"
 description = "Native Rust physics for single-car PolyTrack replays and parallel input search"
 license = "Apache-2.0"

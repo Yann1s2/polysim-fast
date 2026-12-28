@@ -18,7 +18,7 @@ We ran [SpideyZac/polysim at `7266c44`](https://github.com/SpideyZac/polysim/tre
 | Ramp Gap to finish (5,989) | 23.58 | 15.64 | **1.51×** |
 | Desert Ridge, mountain contact (14,000) | — | — | — |
 
-**Why the empty row?** On Desert Ridge the first differing byte appeared in update 7,834. The fork’s first-run digest matches the [0.6.3 reference test](../tests/support/traces.rs). We kept both digests in the [raw results](upstream.json) and skipped the timing because the cars were no longer doing identical work.
+**Why the empty row?** On Desert Ridge the first differing byte appeared in update 7,834. The fork’s first-run digest matches the [0.6.3 reference test](../tests/support/traces.rs). We kept both digests in the [raw results](benchmarks/upstream.json) and skipped the timing because the cars were no longer doing identical work.
 
 ### Two extra tests
 
@@ -36,23 +36,23 @@ For the second test we prepare the track once and time a batch of 4,096 calls to
 From the repository root, with Git, Rust and Python 3.9 or newer installed, run
 
 ```sh
-python3 tools/benchmark_upstream.py --pairs 32 > comparison.json
+python3 benches/benchmark_upstream.py --pairs 32 > comparison.json
 ```
 
-The [runner](../tools/benchmark_upstream.py) checks out both pinned revisions in temporary directories. It uses local Git history when available and fetches missing revisions from GitHub. The fork’s normal build supplies the verified module for both engines. To use a local copy, set `POLYSIM_WASM` to its absolute path. The first build may take several minutes.
+The [runner](../benches/benchmark_upstream.py) checks out both pinned revisions in temporary directories. It uses local Git history when available and fetches missing revisions from GitHub. The fork’s normal build supplies the verified module for both engines. To use a local copy, set `POLYSIM_WASM` to its absolute path. The first build may take several minutes.
 
-1. Build the same [Rust driver](../tools/upstream.rs) twice with `cargo build --locked --release`. Both projects enable LTO, one codegen unit and `target-cpu=native`. Each retains its own lockfile and release settings, including the original’s abort-on-panic policy and the fork’s default unwinding.
+1. Build the same [Rust driver](../benches/drivers/upstream.rs) twice with `cargo build --locked --release`. Both projects enable LTO, one codegen unit and `target-cpu=native`. Each retains its own lockfile and release settings, including the original’s abort-on-panic policy and the fork’s default unwinding.
 2. Before timing, compare all 227 bytes returned by `update_car_raw` at every tick, first on a fresh worker and again after a complete drive and reset. The output buffer can retain trailing bytes, so compare each run with its counterpart. Recheck the warm trace after timing.
 3. Keep both processes open. Discard four warm-up pairs per workload, then measure 32 pairs, alternating which version runs first. Only one engine drives at a time. Every timed tick sets the controls and decodes the state with `update_car`. The timer excludes resets, process communication and output verification.
 4. Take the median elapsed time for each version. For speedup, divide original time by fork time **within each pair**, then take the median of those ratios. That can differ slightly from dividing the two displayed medians. The headline is the geometric mean of the six single-car ratios, giving each drive equal weight.
 
-The [raw JSON](upstream.json) lists each pair in nanoseconds, original first regardless of run order. It also includes the commit IDs, trace hashes, win counts and unrounded results.
+The [raw JSON](benchmarks/upstream.json) lists each pair in nanoseconds, original first regardless of run order. It also includes the commit IDs, trace hashes, win counts and unrounded results.
 
 ## How the native build works
 
-The default `native` feature translates all 549 functions from the verified 0.6.3 module to Rust during the build. The [translator](../codegen) emits typed control flow, wrapping integer arithmetic, little-endian memory operations and typed function tables. [Nine Rust callbacks](../src/physics/native.rs) implement the headless host interface. The executable has no WASM interpreter or JIT.
+The default `native` feature translates all 549 functions from the verified 0.6.3 module to Rust during the build. The [translator](../src/build/codegen) emits typed control flow, wrapping integer arithmetic, little-endian memory operations and typed function tables. [Nine Rust callbacks](../src/physics/native.rs) implement the headless host interface. The executable has no WASM interpreter or JIT.
 
-The original memory layout keeps pointer-based ordering and snapshots reproducible. [Grouped bounds checks](../codegen/spans.rs) cover accesses sharing a base address within straight-line code. The collision paths use the original floating-point operation order and tie rules.
+The original memory layout keeps pointer-based ordering and snapshots reproducible. [Grouped bounds checks](../src/build/codegen/spans.rs) cover accesses sharing a base address within straight-line code. The collision paths use the original floating-point operation order and tie rules.
 
 - [Wheel rays](../src/physics/native/raycast.rs) store up to eight recent paths through the bounding volume hierarchy (BVH). A path can be replayed only if the new ray passes every accepted node's slab test and still misses every excluded subtree. Each leaf runs the contact test again in the original order. Ambiguous misses and paths with more than 16 leaves bypass storage. Changes to mesh topology and restores clear the cache.
 - [Triangle decoding](../src/physics/native/triangle.rs) unpacks the verified 32-bit mesh layout directly. The translated ray-triangle intersection still handles the geometry. Other layouts use the original decoder.
@@ -63,7 +63,7 @@ The original memory layout keeps pointer-based ordering and snapshots reproducib
 
 ### Collision changes versus the preceding native Rust build
 
-Apple M2, macOS arm64, Rust 1.97.1, release profile. All seven drives produced matching output digests. Each run alternated the order of the two builds and discarded two warm-up pairs. With the machine under variable background load, the first run measured 12 pairs and the next two measured 16 each. The [raw measurements](single-car.json) include every measured pair.
+Apple M2, macOS arm64, Rust 1.97.1, release profile. All seven drives produced matching output digests. Each run alternated the order of the two builds and discarded two warm-up pairs. With the machine under variable background load, the first run measured 12 pairs and the next two measured 16 each. The [raw measurements](benchmarks/single-car.json) include every measured pair.
 
 The time columns show median elapsed milliseconds in the final run, from first input to last decoded state. Wall-time wins cover all 44 pairs. The last two runs also recorded process CPU time including the reset. CPU speedup is the median of the 32 paired CPU-time ratios, which limits the effect of time spent waiting for other processes.
 
@@ -85,12 +85,12 @@ cp -R examples/replays examples/compare_native.rs examples/high-bank.txt example
 export POLYSIM_WASM="$PWD/physics.wasm"
 (cd ../polysim-before && cargo build --locked --release --example compare_native)
 cargo build --locked --release --no-default-features --features native --example compare_native
-python3 tools/compare_native.py ../polysim-before/target/release/examples/compare_native target/release/examples/compare_native --pairs 16 --mac-cpu
+python3 benches/compare_native.py ../polysim-before/target/release/examples/compare_native target/release/examples/compare_native --pairs 16 --mac-cpu
 ```
 
 Omit `--mac-cpu` on other systems. Use `--pairs 12` without that flag to reproduce the first run.
 
-The [comparison script](../tools/compare_native.py) first checks the SHA-256 of all raw output bytes per drive. It then alternates which version runs first. Both processes remain open, with only one car running at a time. A sample times one drive including setting controls and decoding each state. Each drive executes every millisecond of physics. Track preparation and initial car creation are outside both measurements. The wall timer excludes resets and communication. The macOS CPU counter includes the reset and the driver’s command handling.
+The [comparison script](../benches/compare_native.py) first checks the SHA-256 of all raw output bytes per drive. It then alternates which version runs first. Both processes remain open, with only one car running at a time. A sample times one drive including setting controls and decoding each state. Each drive executes every millisecond of physics. Track preparation and initial car creation are outside both measurements. The wall timer excludes resets and communication. The macOS CPU counter includes the reset and the driver’s command handling.
 
 ### Earlier Rust port versus Wasmtime
 

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Cargo uses separate output directories for replays, the consumer and ARM64.
-# Fetch once before compiling. Each build checks the pinned SHA-256 in build.rs.
+# Fetch once before compiling. Each build checks the pinned SHA-256 in src/build/main.rs.
 wasm="$RUNNER_TEMP/polytrack_physics.wasm"
 curl --fail --silent --show-error --proto '=https' \
   --retry 4 --retry-all-errors --retry-max-time 90 \

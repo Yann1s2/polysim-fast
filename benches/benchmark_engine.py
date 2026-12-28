@@ -29,13 +29,13 @@ def main():
     runtime = ROOT / "runtime/macos-arm64/libpolysim_runtime.a"
     with TemporaryDirectory() as tmp:
         build = Path(tmp)
-        run(["cmake", "-S", ROOT / "bridge", "-B", build, "-G", "Ninja",
+        run(["cmake", "-S", ROOT / "runtime/bridge", "-B", build, "-G", "Ninja",
              "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_OSX_ARCHITECTURES=arm64",
              "-DPOLYSIM_TUNED=OFF", f"-DPOLYDECOMP_DIR={pd}"], check=True, stdout=sys.stderr)
         run(["cmake", "--build", build, "--target", "polytrack_physics", "-j3"], check=True, stdout=sys.stderr)
         common = ["clang++", "-Wl,-dead_strip", "-std=c++17", "-O3", "-ffp-contract=off",
                   "-fno-fast-math", "-march=native", "-DNDEBUG", "-I" + str(pd / "src/optimized/include"),
-                  "-I" + str(pd / "test/native"), ROOT / "tools/compare_engine.cpp"]
+                  "-I" + str(pd / "test/native"), ROOT / "benches/drivers/compare_engine.cpp"]
         stock, bundled = build / "stock", build / "bundled"
         run(common + ["-DPT_REPLAY_SIMULATION", "-L" + str(build / "lib"), "-lpolytrack_physics",
                       "-lpt_bullet", "-lpt_detmath", "-o", stock], check=True, stdout=sys.stderr)

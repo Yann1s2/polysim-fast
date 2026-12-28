@@ -1,4 +1,4 @@
-//! Feed one drive at a time to tools/compare_native.py. Keep both builds
+//! Feed one drive at a time to benches/compare_native.py. Keep both builds
 //! warm and run them alternately. Only the physics loop is timed.
 mod replays;
 

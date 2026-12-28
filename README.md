@@ -1,4 +1,4 @@
-![PolySim+ — an orange PolyTrack car leads a cyan and a purple car through a banked forest turn at sunset](docs/polysim.webp)
+![PolySim+ — an orange PolyTrack car leads a cyan and a purple car through a banked forest turn at sunset](docs/images/polysim.webp)
 
 # PolySim+ · 4.02× speedup
 
@@ -14,9 +14,9 @@ Winter Sprint went from **14.41 ms** to **3.34 ms** of compute time. Both cars c
 
 ## Trust me, bro benchmarks
 
-PolySim+ used less compute time in **all 192 pairs**. We ran one car on one Apple M2 CPU thread. With identical inputs, both versions returned the same 227 bytes at every tick. [Raw timings](docs/bundled-release.json) · [Reproduce the benchmark](docs/single-car.md#single-car-results)
+PolySim+ used less compute time in **all 192 pairs**. We ran one car on one Apple M2 CPU thread. With identical inputs, both versions returned the same 227 bytes at every tick. [Raw timings](docs/benchmarks/bundled-release.json) · [Reproduce the benchmark](docs/single-car.md#single-car-results)
 
-![Median compute time for one second of driving. PolySim+ needs less time on all six drives. High Bank drops from 12.99 ms to 3.55 ms.](docs/replay-times.svg)
+![Median compute time for one second of driving. PolySim+ needs less time on all six drives. High Bank drops from 12.99 ms to 3.55 ms.](docs/images/replay-times.svg)
 
 The graph scales each replay’s median time to **1,000 ticks**, one second of driving. On High Bank, PolySim+ saves **9.44 ms** per simulated second, the largest gap of the six. The table shows times for the **full replays**.
 
@@ -247,4 +247,4 @@ On five tracks, both engines matched all **227 bytes** of the original 0.6.3 wor
 
 [Apache 2.0 for PolySim](LICENSE) · [Native runtime notices](runtime/THIRD_PARTY_NOTICES.md) · [Demo notices](runtime/RUST_NOTICES.txt)
 
-![A violet PolyTrack car follows the cyan and orange cars around a bend towards the setting sun](docs/last-light.webp)
+![A violet PolyTrack car follows the cyan and orange cars around a bend towards the setting sun](docs/images/last-light.webp)

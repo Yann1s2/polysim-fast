@@ -10,7 +10,7 @@ case "$pd" in /*) ;; *) echo "Use an absolute path" >&2; exit 1 ;; esac
 export MACOSX_DEPLOYMENT_TARGET=11.0
 mkdir -p target
 dir=$(mktemp -d "$PWD/target/pack.XXXXXXXX")
-src="$PWD/bridge"
+src="$PWD/runtime/bridge"
 cd "$dir"
 CC=clang CXX=clang++ cmake -S "$src" -B build -DPT_NATIVE_ARCH=OFF -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DPOLYDECOMP_DIR="$pd" \

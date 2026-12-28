@@ -29,7 +29,7 @@ use std::{
 };
 
 /// The simulation asset bundle, compiled into the binary at build time.
-pub const SIM_DATA: &[u8] = include_bytes!("../simulation_assets.bin");
+pub const SIM_DATA: &[u8] = include_bytes!("../runtime/simulation_assets.bin");
 
 /// Global singleton for the decoded assets.
 static ASSETS: OnceLock<SimulationAssets> = OnceLock::new();

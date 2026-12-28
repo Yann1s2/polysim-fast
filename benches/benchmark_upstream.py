@@ -42,7 +42,7 @@ def build(directory, repo, commit, adapter=None):
     run(["git", "checkout", "-q", "--detach", commit], cwd=directory, check=True)
     driver = directory / "src/bin/timed_replay.rs"
     driver.parent.mkdir()
-    copyfile(ROOT / "tools/upstream.rs", driver)
+    copyfile(ROOT / "benches/drivers/upstream.rs", driver)
     target = directory / "target"
     env = dict(os.environ, CARGO_TARGET_DIR=str(target))
     env.pop("POLYSIM_NATIVE_RS", None)

@@ -1,4 +1,4 @@
-"""Regenerate docs/replay-times.svg from the measured single-car benchmark."""
+"""Regenerate docs/images/replay-times.svg from the measured single-car benchmark."""
 
 import json
 from pathlib import Path
@@ -67,5 +67,5 @@ def plot(data):
 
 
 if __name__ == "__main__":
-    data = json.loads((DOCS / "bundled-release.json").read_text(encoding="utf-8"))
-    (DOCS / "replay-times.svg").write_text(plot(data), encoding="utf-8")
+    data = json.loads((DOCS / "benchmarks/bundled-release.json").read_text(encoding="utf-8"))
+    (DOCS / "images/replay-times.svg").write_text(plot(data), encoding="utf-8")

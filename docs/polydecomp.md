@@ -20,19 +20,19 @@ The 4.6× result in PolyDecomp's README uses a different baseline, the original 
 | High Bank | 4,000 | 54.39 | 33.80 | 42.27 | 24.14 | 2.26× | 1.40× |
 | Ramp Gap to finish | 5,989 | 23.83 | 16.11 | 15.50 | 9.66 | 2.46× | 1.67× |
 
-[Raw measurements](polydecomp.jsonl) include all samples. Each time is a median. Each factor is the median of paired wall-time ratios. The [driver](../tools/compare_engines.py) keeps four processes warm, runs just one car at a time, discards two warm-ups and cycles through all 24 engine orders. Desert Ridge uses the six three-engine orders four times. The timer includes control changes, every physics tick and state decoding. Setup, reset, IPC and digest verification are outside the timer. The separate process CPU samples include the reset and command handling.
+[Raw measurements](benchmarks/polydecomp.jsonl) include all samples. Each time is a median. Each factor is the median of paired wall-time ratios. The [driver](../benches/compare_engines.py) keeps four processes warm, runs just one car at a time, discards two warm-ups and cycles through all 24 engine orders. Desert Ridge uses the six three-engine orders four times. The timer includes control changes, every physics tick and state decoding. Setup, reset, IPC and digest verification are outside the timer. The separate process CPU samples include the reset and command handling.
 
 The builds use macOS arm64, Rust 1.97.1, Cargo profile `measure`, native CPU flags and Apple Clang 21 with strict floating-point arithmetic. Rust is [982003b](https://github.com/Yann1s2/polysim-fast/commit/982003b91501f91c5f538cd3f960a62f48c7e5ab). Both C++ builds use the checked API at PolyDecomp `e63abf88fa74e282e42d02078e1e4092a8d4cc16` with its pinned ammo.js submodule. The tuned version combines the collision optimizations below and Clang profile-guided optimization (PGO). The [training script](../tools/build_profiled.sh) records execution counts from 20 seeded stress runs of 50,000 updates each on the same five tracks. The seven timed input sequences are held out. The resulting binary has no instrumentation.
 
-[Before PGO](polydecomp-unprofiled.jsonl), the tuned adapter reached 2.05–2.33× original PolySim. A [direct comparison](polydecomp-pgo.jsonl) of the same collision code with and without PGO found 15–17% more simulated ticks per second across the seven drives, using ten alternating pairs per drive.
+[Before PGO](benchmarks/polydecomp-unprofiled.jsonl), the tuned adapter reached 2.05–2.33× original PolySim. A [direct comparison](benchmarks/polydecomp-pgo.jsonl) of the same collision code with and without PGO found 15–17% more simulated ticks per second across the seven drives, using ten alternating pairs per drive.
 
 ## Correctness
 
 The stock, tuned and profiled C++ builds each matched all 227 output bytes on each of 1,140,123 updates across five tracks in the [0.6.3 worker tests](performance.md#replay-checks). This includes impacts, resets, alternating cars, checkpoints and finish events. Coverage is limited to the inputs, hardware and builds tested.
 
-The timing driver checks the entire raw output stream before timing. Original PolySim differed on Desert Ridge at tick 7,834, byte 72. Replacing only the mountain vertices in a separate [diagnostic](../tools/desert.rs) corrected all 14,000 updates. The original column excludes this drive. Rust and both C++ engines used the matching terrain.
+The timing driver checks the entire raw output stream before timing. Original PolySim differed on Desert Ridge at tick 7,834, byte 72. Replacing only the mountain vertices in a separate [diagnostic](../benches/drivers/desert.rs) corrected all 14,000 updates. The original column excludes this drive. Rust and both C++ engines used the matching terrain.
 
-The [adapter](../bridge/polydecomp.cpp) removes bit-identical repeated car vertices in first-occurrence order. [GJK](../bridge/support.inl) specializes hull and triangle support with the original tie rules. The [mesh cache](../bridge/cache.inl) reuses traversal decisions for static unquantized geometry only if bounds prove the same leaves will be visited. Every contact is recomputed in order. The build edits a generated Bullet copy. Tree lifetime changes invalidate saved paths.
+The [adapter](../runtime/bridge/polydecomp.cpp) removes bit-identical repeated car vertices in first-occurrence order. [GJK](../runtime/bridge/support.inl) specializes hull and triangle support with the original tie rules. The [mesh cache](../runtime/bridge/cache.inl) reuses traversal decisions for static unquantized geometry only if bounds prove the same leaves will be visited. Every contact is recomputed in order. The build edits a generated Bullet copy. Tree lifetime changes invalidate saved paths.
 
 ## Run locally
 
@@ -57,32 +57,32 @@ The script runs the full physics suite after training. Before starting the build
 
 ## Reproduce the table
 
-Run from the repository root after building the tuned adapter. Leave `POLYSIM_WASM` and `PD` set as above. The [upstream build](../tools/build_upstream.sh) uses a temporary checkout with the same measurement driver, profile and tracks. The original library sources stay untouched.
+Run from the repository root after building the tuned adapter. Leave `POLYSIM_WASM` and `PD` set as above. The [upstream build](../benches/build_upstream.sh) uses a temporary checkout with the same measurement driver, profile and tracks. The original library sources stay untouched.
 
 ```sh
 unset POLYSIM_DECOMP_LIB CARGO_TARGET_DIR
-upstream=$(sh tools/build_upstream.sh)
+upstream=$(sh benches/build_upstream.sh)
 git worktree add --detach target/rust-base 982003b
 (cd target/rust-base && cargo build --locked --profile measure --example compare_native)
 cp target/rust-base/target/measure/examples/compare_native target/rust-driver
-cmake -S bridge -B target/stock -G Ninja -DCMAKE_BUILD_TYPE=Release \
+cmake -S runtime/bridge -B target/stock -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_OSX_ARCHITECTURES=arm64 -DPOLYDECOMP_DIR="$PD" -DPOLYSIM_TUNED=OFF
 cmake --build target/stock --target polysim_adapter -j3
 for variant in stock polydecomp-pgo; do
   POLYSIM_DECOMP_LIB="$PWD/target/$variant/lib" cargo build --locked --profile measure --example compare_native
   cp target/measure/examples/compare_native "target/$variant-driver"
 done
-python3 tools/compare_engines.py "$upstream" target/rust-driver target/stock-driver \
+python3 benches/compare_engines.py "$upstream" target/rust-driver target/stock-driver \
   target/polydecomp-pgo-driver --rounds 24 --mac-cpu > target/comparison.jsonl
 ```
 
-For a build without PGO, repeat the stock CMake commands in a fresh `target/unprofiled` directory with `-DPOLYSIM_TUNED=ON`. Build the same driver against its `lib` directory and use `python3 tools/compare_native.py target/unprofiled-driver target/polydecomp-pgo-driver --pairs 10 --mac-cpu` to isolate PGO.
+For a build without PGO, repeat the stock CMake commands in a fresh `target/unprofiled` directory with `-DPOLYSIM_TUNED=ON`. Build the same driver against its `lib` directory and use `python3 benches/compare_native.py target/unprofiled-driver target/polydecomp-pgo-driver --pairs 10 --mac-cpu` to isolate PGO.
 
 To isolate the Desert Ridge difference, run this diagnostic in the same shell.
 
 ```sh
 checkout=${upstream%/target/measure/examples/compare_native}
-cp tools/desert.rs "$checkout/examples/"
+cp benches/drivers/desert.rs "$checkout/examples/"
 cp src/simulation/track.rs "$checkout/examples/fork_track.rs"
 (cd "$checkout" && RUSTFLAGS=-Ctarget-cpu=native cargo run --target-dir target --profile measure --example desert)
 ```

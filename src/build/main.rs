@@ -2,7 +2,6 @@
 use std::{env, path::PathBuf};
 
 #[cfg(feature = "native")]
-#[path = "codegen/mod.rs"]
 mod codegen;
 
 fn main() {
@@ -39,8 +38,7 @@ fn main() {
         link_bundled_runtime();
     }
 
-    println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=codegen");
+    println!("cargo:rerun-if-changed=src/build");
     println!("cargo:rerun-if-env-changed=POLYSIM_WASM");
     let wasm = env::var_os("POLYSIM_WASM")
         .map(PathBuf::from)

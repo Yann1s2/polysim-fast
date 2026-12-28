@@ -1,5 +1,5 @@
 #!/bin/sh
-# From the fork root run "sh tools/build_upstream.sh".
+# From the fork root run "sh benches/build_upstream.sh".
 # Run the resulting binary there, or set POLYSIM_WASM to a local module.
 set -eu
 revision=7266c446730196543bcd6336d671b3bdd613dbbc

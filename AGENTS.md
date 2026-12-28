@@ -16,6 +16,12 @@ PolySim Fast simulates PolyTrack cars in Rust. One update advances one car by on
 3. Set all five controls together. They persist until replaced. Call `update_car(id)` once per tick and car. Check `finish_frames` and impose a tick limit. Use `advance_car(id, ticks)` for a fixed positive count if intermediate events do not matter. `update_car_raw` also steps the car.
 4. For branches, take a snapshot after the common inputs. Restore it before each attempt, or call `saved.evaluate` with a positive worker limit. The [search example](examples/search.rs) optimizes speed at tick 2,500. A finish-time objective needs a bounded loop and a policy for unfinished runs.
 
+## Find the implementation
+
+- [src/build/](src/build/) contains the Cargo build script and the WASM-to-Rust translator. [runtime/](runtime/) holds the collision data, C++ adapter and packaged Apple Silicon binaries.
+- [benches/](benches/) contains the benchmark scripts and drivers. Keep the [raw results](docs/benchmarks/) separate from [README images](docs/images/). Run `python3 benches/plot_benchmarks.py` to regenerate the chart.
+- [tools/](tools/) contains the setup checks, packaging scripts and reference worker. The [asset converters](tools/assets/) take an input path followed by an output path.
+
 ## Verify changes to this checkout
 
 Run these from the repository root. The Apple Silicon `./drive` command runs a packaged demo. Use Cargo to exercise local Rust edits.

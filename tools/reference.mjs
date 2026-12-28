@@ -28,7 +28,7 @@ const desert = readFileSync('examples/desert-ridge.txt', 'utf8').trim();
 
 // Supply the collision catalogue shipped with PolySim, in its original order.
 function loadAssets() {
-    const bytes = readFileSync('simulation_assets.bin');
+    const bytes = readFileSync(new URL('../runtime/simulation_assets.bin', import.meta.url));
     let p = 0;
     const u32 = () => { const n = bytes.readUInt32LE(p); p += 4; return n; };
     const f32 = () => { const n = bytes.readFloatLE(p); p += 4; return n; };
